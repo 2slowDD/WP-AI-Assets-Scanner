@@ -15,6 +15,8 @@ use DrSpeedAIAS\Scanner\CuJsonBuilder;
 use DrSpeedAIAS\Scanner\EventEmitter;
 use DrSpeedAIAS\Scanner\LastPushSyncUndo;
 use DrSpeedAIAS\Scanner\RulePusher;
+use DrSpeedAIAS\Scanner\SyncRun;
+use DrSpeedAIAS\Scanner\SyncRunLock;
 
 class ScannerAjax {
     public function register(): void {
@@ -1957,6 +1959,12 @@ class ScannerAjax {
 
     public function sync_to_cu(): void {
         $this->check();
+        // 1.9.14 batched Sync (spec 2026-12-01 Rev 4 §4.1): batch=1 runs one time-budgeted batch;
+        // a request without it is the 1.9.13 single-request path below, unchanged.
+        if ( isset( $_POST['batch'] ) && '1' === sanitize_key( wp_unslash( $_POST['batch'] ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+            $this->sync_batched();
+            return;
+        }
         $job_id = sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
         $json   = ( new ScanHistory() )->get_json( $job_id );
         if ( ! $json ) { wp_send_json_error( 'Scan data not found' ); return; }
@@ -1977,6 +1985,59 @@ class ScannerAjax {
         } catch ( \Throwable $e ) {
             error_log( '[AI Assets Scanner] sync_to_cu: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
             wp_send_json_error( 'Sync failed. Check server error logs.' );
+        }
+    }
+
+    /**
+     * 1.9.14 — one batch of a batched Sync (spec 2026-12-01 Rev 4 §4.2). Lock first (a busy
+     * answer reads no scan data), then the unchanged prelude, then the run record and one
+     * time-budgeted batch. The lock is released before every reply (wp_send_json_* ends the
+     * request) and by a shutdown function on a fatal. A run closed elsewhere (Push / legacy
+     * Sync / Undo in another request) answers run_closed and is never completed here (R6/R8).
+     */
+    private function sync_batched(): void {
+        // REQUEST_TIME_FLOAT is set by PHP at request start, not by the request: the batch budget counts from there (D3).
+        $started = isset( $_SERVER['REQUEST_TIME_FLOAT'] ) ? (float) $_SERVER['REQUEST_TIME_FLOAT'] : microtime( true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- PHP-set numeric server timestamp, not request data; cast to float.
+        $lock    = new SyncRunLock();
+        $token   = $lock->take();
+        if ( null === $token ) {
+            wp_send_json_error( [ 'code' => 'busy', 'message' => 'Another Sync step is still running.' ] );
+            return;
+        }
+        register_shutdown_function( [ $lock, 'release' ], $token );
+        $reply = static function ( bool $ok, array $data ) use ( $lock, $token ): void {
+            $lock->release( $token );
+            $ok ? wp_send_json_success( $data ) : wp_send_json_error( $data );
+        };
+        $run_closed = [ 'code' => 'run_closed', 'message' => 'This Sync was closed by an Undo or Push.' ];
+
+        $job_id = sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+        $offset = absint( wp_unslash( $_POST['offset'] ?? 0 ) );            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+        $json   = ( new ScanHistory() )->get_json( $job_id );
+        if ( ! $json ) { $reply( false, [ 'code' => 'error', 'message' => 'Scan data not found' ] ); return; }
+        $pusher = new RulePusher();
+        if ( ! $pusher->can_push() ) { $reply( false, [ 'code' => 'error', 'message' => 'Code Unloader not active' ] ); return; }
+        try {
+            $decoded = $this->filter_scanned_rules( $this->filter_internal_rules( json_decode( $json, true ) ) );
+            if ( empty( $decoded['rules'] ) ) { $reply( false, [ 'code' => 'error', 'message' => 'No internal rules to sync' ] ); return; }
+            $decoded['rules'] = array_values( $decoded['rules'] );
+            $total            = count( $decoded['rules'] );
+            $offset           = min( $offset, $total );
+            [ $status, $run ] = SyncRun::resolve( $job_id, md5( (string) wp_json_encode( $decoded['rules'] ) ), $offset );
+            if ( null === $run ) {
+                $reply( false, 'run_closed' === $status ? $run_closed : [ 'code' => $status, 'message' => 'The scan\'s rules changed; starting again.' ] );
+                return;
+            }
+            if ( $run->closed() ) { $reply( false, $run_closed ); return; }
+            $step = $pusher->sync_batch( $decoded, max( $offset, $run->mark() ), $started + RulePusher::BATCH_BUDGET_S, $run );
+            if ( isset( $step['error'] ) ) { $reply( false, [ 'code' => 'error', 'message' => $step['error'] ] ); return; }
+            if ( $run->closed() ) { $reply( false, $run_closed ); return; }
+            $done = $step['next_offset'] >= $total;
+            if ( $done ) { $run->complete(); }
+            $reply( true, [ 'total' => $total, 'next_offset' => $step['next_offset'], 'done' => $done, 'run' => $run->totals(), 'undo_state' => ( new LastPushSyncUndo() )->state_for_ui() ] );
+        } catch ( \Throwable $e ) {
+            error_log( '[AI Assets Scanner] sync_batched: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
+            $reply( false, [ 'code' => 'error', 'message' => 'Sync failed. Check server error logs.' ] );
         }
     }
 
