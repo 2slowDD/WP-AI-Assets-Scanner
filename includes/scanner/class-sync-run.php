@@ -96,6 +96,9 @@ class SyncRun {
     }
 
     public function complete(): void {
+        if ( $this->r['complete'] ) {
+            return;
+        }
         $this->r['complete'] = true;
         $this->save();
     }
@@ -109,6 +112,8 @@ class SyncRun {
      * so drop the per-request cache first). A Push / legacy Sync / Undo in another request may
      * have closed this run (close_open()) and written its own Undo record; writing now would
      * reopen the run and overwrite that record. Then write nothing and remember closed().
+     * R7: a stored complete record means closed, whatever this instance holds — complete() sets
+     * the instance's flag before saving, and its own save still compares against an open record.
      */
     private function save( bool $recheck = true ): void {
         if ( $this->closed ) {
@@ -117,7 +122,7 @@ class SyncRun {
         if ( $recheck ) {
             wp_cache_delete( self::OPTION, 'options' );
             $stored = get_option( self::OPTION, null );
-            if ( ! is_array( $stored ) || ( $stored['job_id'] ?? null ) !== $this->r['job_id'] || ( ! empty( $stored['complete'] ) && ! $this->r['complete'] ) ) {
+            if ( ! is_array( $stored ) || ( $stored['job_id'] ?? null ) !== $this->r['job_id'] || ! empty( $stored['complete'] ) ) {
                 $this->closed = true;
                 return;
             }

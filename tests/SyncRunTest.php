@@ -118,6 +118,34 @@ class SyncRunTest extends TestCase {
         $this->assertContains( [ SyncRun::OPTION, 'options' ], $this->cache_deletes, 'the re-check reads past the per-request option cache' );
     }
 
+    /** R7: the run's own repeated complete() is a no-op, not a "closed elsewhere". */
+    public function test_complete_twice_is_a_no_op_not_a_close(): void {
+        [ , $run ] = SyncRun::resolve( 'job-a', 'h1', 0 );
+        $run->add_rule( 201, true );
+        $run->complete();
+        $this->assertTrue( $this->options[ SyncRun::OPTION ]['complete'] );
+        $run->complete();
+        $this->assertFalse( $run->closed(), 'its own completion is not a close elsewhere' );
+    }
+
+    /** R7: complete() marks the instance complete before saving — the guard must still see the close elsewhere. */
+    public function test_complete_after_a_close_elsewhere_writes_nothing(): void {
+        [ , $run ] = SyncRun::resolve( 'job-a', 'h1', 0 );
+        $run->add_rule( 201, true );
+        $run->set_mark( 1 );
+        SyncRun::close_open();
+        $stored = $this->options[ SyncRun::OPTION ];
+        $this->options['drspeed_aias_last_push_sync_undo'] = [ 'version' => 1, 'operation' => 'push', 'job_id' => 'job-p', 'rule_ids' => [ 9 ], 'group_ids' => [], 'created_group_ids' => [], 'counts' => [], 'created_at' => 'x' ];
+
+        $run->add_rule( 202, false );
+        $run->complete();
+        $this->assertTrue( $run->closed() );
+        $this->assertSame( $stored, $this->options[ SyncRun::OPTION ], 'the run record is untouched by the instance' );
+        $this->assertTrue( $this->options[ SyncRun::OPTION ]['complete'] );
+        $this->assertNotContains( 202, $this->options[ SyncRun::OPTION ]['rule_ids'] );
+        $this->assertSame( 'job-p', $this->options['drspeed_aias_last_push_sync_undo']['job_id'], 'the Push\'s Undo record survives' );
+    }
+
     /** R6: a new run (another scan's Sync click) replaced the record; the old in-flight batch writes nothing. */
     public function test_a_run_replaced_by_another_job_mid_batch_writes_nothing(): void {
         [ , $run ] = SyncRun::resolve( 'job-a', 'h1', 0 );
