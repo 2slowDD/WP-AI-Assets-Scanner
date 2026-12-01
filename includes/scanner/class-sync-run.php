@@ -15,6 +15,7 @@ class SyncRun {
 
     private array $r;
     private bool $undo_dirty = false;
+    private bool $closed     = false;
 
     private function __construct( array $r ) { $this->r = $r; }
 
@@ -43,7 +44,7 @@ class SyncRun {
             return [ $mine ? 'run_closed' : 'rules_changed', null ];
         }
         $run = new self( self::normalize( [ 'job_id' => $job_id, 'rules_hash' => $hash, 'started_at' => gmdate( 'c' ) ] ) );
-        $run->save();
+        $run->save( false ); // A new run replaces whatever record is stored; nothing to re-check yet.
         return [ 'start', $run ];
     }
 
@@ -56,6 +57,9 @@ class SyncRun {
     }
 
     public function mark(): int { return $this->r['mark']; }
+
+    /** R6: true once a save found this run closed elsewhere (Push / legacy Sync / Undo); nothing more is written. */
+    public function closed(): bool { return $this->closed; }
 
     public function owns( int $rule_id ): bool { return in_array( $rule_id, $this->r['rule_ids'], true ); }
 
@@ -100,7 +104,24 @@ class SyncRun {
         return $this->r['counts'] + [ 'first_error' => $this->r['first_error'] ];
     }
 
-    private function save(): void {
+    /**
+     * R6: before any write, re-read the stored record (a DB read — the option is not autoloaded,
+     * so drop the per-request cache first). A Push / legacy Sync / Undo in another request may
+     * have closed this run (close_open()) and written its own Undo record; writing now would
+     * reopen the run and overwrite that record. Then write nothing and remember closed().
+     */
+    private function save( bool $recheck = true ): void {
+        if ( $this->closed ) {
+            return;
+        }
+        if ( $recheck ) {
+            wp_cache_delete( self::OPTION, 'options' );
+            $stored = get_option( self::OPTION, null );
+            if ( ! is_array( $stored ) || ( $stored['job_id'] ?? null ) !== $this->r['job_id'] || ( ! empty( $stored['complete'] ) && ! $this->r['complete'] ) ) {
+                $this->closed = true;
+                return;
+            }
+        }
         if ( [] !== $this->r['rule_ids'] && ( $this->undo_dirty || ! $this->r['published'] ) ) {
             ( new LastPushSyncUndo() )->write_run( $this->r );
             $this->r['published'] = true;

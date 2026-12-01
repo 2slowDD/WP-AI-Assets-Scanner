@@ -8,6 +8,7 @@ use WP_Mock\Tools\TestCase;
 
 class SyncRunTest extends TestCase {
     private array $options = [];
+    private array $cache_deletes = [];
 
     public function setUp(): void {
         parent::setUp();
@@ -18,6 +19,8 @@ class SyncRunTest extends TestCase {
         WP_Mock::userFunction( 'delete_option' )->andReturnUsing( function ( $n ) { unset( $this->options[ $n ] ); return true; } );
         WP_Mock::userFunction( 'sanitize_text_field' )->andReturnUsing( fn( $v ) => (string) $v );
         WP_Mock::userFunction( 'absint' )->andReturnUsing( fn( $v ) => abs( (int) $v ) );
+        $this->cache_deletes = [];
+        WP_Mock::userFunction( 'wp_cache_delete' )->andReturnUsing( function ( $k, $g = '' ) { $this->cache_deletes[] = [ $k, $g ]; return true; } );
     }
     public function tearDown(): void { WP_Mock::tearDown(); parent::tearDown(); }
 
@@ -92,6 +95,40 @@ class SyncRunTest extends TestCase {
         $this->assertSame( 1, $result['deleted_rule_count'] );
         $this->assertArrayNotHasKey( 'drspeed_aias_last_push_sync_undo', $this->options );
         $this->assertTrue( $this->options[ SyncRun::OPTION ]['complete'], 'undo() closes the run it undid' );
+    }
+
+    /** R6: a Push / legacy Sync / Undo in another request closed the run; the in-flight batch must not reopen it or overwrite that Undo. */
+    public function test_a_run_closed_elsewhere_mid_batch_writes_nothing(): void {
+        [ , $run ] = SyncRun::resolve( 'job-a', 'h1', 0 );
+        $run->add_rule( 201, true );
+        $run->set_mark( 1 );
+        $this->assertSame( 'job-a', $this->options['drspeed_aias_last_push_sync_undo']['job_id'], 'published' );
+        $this->assertFalse( $run->closed() );
+
+        // Another request: a Push closes the run and writes its own Undo record.
+        SyncRun::close_open();
+        $this->options['drspeed_aias_last_push_sync_undo'] = [ 'version' => 1, 'operation' => 'push', 'job_id' => 'job-p', 'rule_ids' => [ 9 ], 'group_ids' => [], 'created_group_ids' => [], 'counts' => [], 'created_at' => 'x' ];
+
+        $run->add_rule( 202, false );
+        $run->set_mark( 9 );
+        $this->assertTrue( $run->closed() );
+        $this->assertTrue( $this->options[ SyncRun::OPTION ]['complete'], 'the run stays closed' );
+        $this->assertSame( 1, $this->options[ SyncRun::OPTION ]['mark'], 'nothing written to the run record' );
+        $this->assertSame( 'job-p', $this->options['drspeed_aias_last_push_sync_undo']['job_id'], 'the Push\'s Undo record survives' );
+        $this->assertContains( [ SyncRun::OPTION, 'options' ], $this->cache_deletes, 'the re-check reads past the per-request option cache' );
+    }
+
+    /** R6: a new run (another scan's Sync click) replaced the record; the old in-flight batch writes nothing. */
+    public function test_a_run_replaced_by_another_job_mid_batch_writes_nothing(): void {
+        [ , $run ] = SyncRun::resolve( 'job-a', 'h1', 0 );
+        $run->add_rule( 201, true );
+        $run->set_mark( 1 );
+        $this->assertSame( 'start', SyncRun::resolve( 'job-b', 'h2', 0 )[0] );
+        $run->add_rule( 202, false );
+        $run->set_mark( 2 );
+        $this->assertTrue( $run->closed() );
+        $this->assertSame( 'job-b', $this->options[ SyncRun::OPTION ]['job_id'], 'the new run is not overwritten' );
+        $this->assertSame( [ 201 ], $this->options['drspeed_aias_last_push_sync_undo']['rule_ids'], 'no stale Undo write' );
     }
 
     public function test_corrupt_record_is_ignored(): void {
