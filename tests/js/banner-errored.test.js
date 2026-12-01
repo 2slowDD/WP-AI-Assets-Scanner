@@ -19,7 +19,7 @@ function render(data, map = MAP) {
     return Promise.resolve({ ok: true, json: () => Promise.resolve(a === 'drspeed_aias_build_result' ? { success: true, data: d } : { success: true, data: {} }) }); } });
   if (map !== null) h.sandbox.drspeedAiasReasonCopy = map;
   h.sandbox.window.__cuTest.handleStatusUpdate({ status: 'complete', total: 3, completed: 3, pages: [] });
-  return flush().then(() => h.els['cu-banner-area'].innerHTML || '');
+  return flush().then(() => h.els['cu-broken-banner-area'].innerHTML || '');
 }
 const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 // The body paragraph (between the heading and the dismiss button), apostrophes decoded:

@@ -144,6 +144,9 @@ final class JsCacheBustDriftTest extends TestCase {
 		// 1.9.12 — redirected pages named ("Not scanned: redirected to …") + banner kind; partial
 		// rows that delivered rules and used a credit are light green; long status text wraps. Re-pinned in place 2026-11-22 before 1.9.12 shipped (never served): operator picked #eef6dc for the light green; then the Step-3 live row says "Not scanned: redirected".
 		'1.9.12' => 'ca40e8ad530ec78854eece38d6fd0a6ac5289539a6bbc57f6f3bce0bd1582728',
+		// 1.9.13 — the could-not-fully-scan notice moved below the page results (#cu-broken-banner-area);
+		// status text takes its row background.
+		'1.9.13' => 'a4880593ac3d01208b9c8f4073c43df68a68b3ff76ffc91b971bde2b462f690c',
 	);
 
 	/**
@@ -215,6 +218,8 @@ final class JsCacheBustDriftTest extends TestCase {
 		// 1.0.11.21 — errored.redirected banner default; cu-row-partial-delivered row class; Step-3 live
 		// "Not scanned: redirected" (re-pinned in place 2026-11-22, unreleased).
 		'1.0.11.21' => '48078ee6a071a277b6cb87aa9cc01580932edc8995550923bf0b95de772e0567',
+		// 1.0.11.22 — renderBrokenBanner writes #cu-broken-banner-area; renderPartialBanner empties it.
+		'1.0.11.22' => '21e43ef180fa9337c26d3f871d241897b76db47ebf5e167141ffad590d4c9fdc',
 	);
 
 	private function root(): string {

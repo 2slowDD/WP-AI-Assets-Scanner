@@ -47,7 +47,7 @@ function renderBannerWith(attribution) {
     categories: { tier1_http_rate_limit: 'rate' },
   };
   h.sandbox.window.__cuTest.handleStatusUpdate({ status: 'complete', total: 3, completed: 3, pages: [] });
-  return flush().then(function () { return h.els['cu-banner-area'].innerHTML || ''; });
+  return flush().then(function () { return h.els['cu-broken-banner-area'].innerHTML || ''; });
 }
 
 async function run() {

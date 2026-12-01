@@ -4,7 +4,7 @@ Tags: performance, dequeue, unload unused css, optimize javascript, page speed
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.9.12
+Stable tag: 1.9.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -150,6 +150,10 @@ Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/pri
 5. Settings - Validate your key before scanning (get a free API key)
 
 == Changelog ==
+
+= 1.9.13 =
+* Changed: the "Some pages couldn't be fully scanned" notice sits below the page results, under Run Another Scan.
+* Changed: status text in the results table takes its row's background colour.
 
 = 1.9.12 =
 * Added: a page that redirects the scanner to another page or site reads "Not scanned: redirected to …" in the results, and the banner says no rules were made and no credit was used; during the scan its live row reads "Not scanned: redirected".
