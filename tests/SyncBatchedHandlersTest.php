@@ -315,10 +315,26 @@ class SyncBatchedHandlersTest extends TestCase {
         $this->batch( 0 );
         $this->assertSame( 50, $this->captured['next_offset'] );
         $this->assertFalse( $this->captured['done'] );
-        $this->batch( 999 );
+        $this->batch( 999 );                                 // clamped to 60; the batch still starts at the mark (R9)
         $this->assertNull( $this->error );
         $this->assertTrue( $this->captured['done'] );
         $this->assertSame( 60, $this->captured['next_offset'] );
-        $this->assertSame( 50, $this->captured['run']['appended_aggressive'], 'processed 0 in the clamped batch' );
+        $this->assertSame( 60, $this->captured['run']['appended_aggressive'], 'rules 50..59 processed, not skipped' );
+        $this->assertCount( 60, FakeRuleRepository::$rules );
+    }
+
+    // -------------------------------------------------------------- R9
+    public function test_an_offset_ahead_of_the_mark_never_skips_rules(): void {
+        $this->stub( $this->json_n( 120 ) );
+        $this->batch( 0 );
+        $this->assertSame( 50, $this->captured['next_offset'] );
+        $this->batch( 100 );                                 // stale / forged: the mark is 50
+        $this->assertNull( $this->error );
+        $this->assertSame( 100, $this->captured['next_offset'], 'processed 50..99, not 100..119' );
+        $this->assertFalse( $this->captured['done'] );
+        $this->batch( $this->captured['next_offset'] );
+        $this->assertTrue( $this->captured['done'] );
+        $this->assertCount( 120, FakeRuleRepository::$rules, 'every rule reached Code Unloader' );
+        $this->assertSame( 120, $this->captured['run']['appended_aggressive'] );
     }
 }

@@ -2029,7 +2029,10 @@ class ScannerAjax {
                 return;
             }
             if ( $run->closed() ) { $reply( false, $run_closed ); return; }
-            $step = $pusher->sync_batch( $decoded, max( $offset, $run->mark() ), $started + RulePusher::BATCH_BUDGET_S, $run );
+            // R9: a joined run always starts at its mark. The client offset decides start / join /
+            // rules_changed / run_closed in resolve() but never moves the start, so a stale or
+            // forged offset cannot skip rules (for an honest client next_offset == mark anyway).
+            $step = $pusher->sync_batch( $decoded, $run->mark(), $started + RulePusher::BATCH_BUDGET_S, $run );
             if ( isset( $step['error'] ) ) { $reply( false, [ 'code' => 'error', 'message' => $step['error'] ] ); return; }
             if ( $run->closed() ) { $reply( false, $run_closed ); return; }
             $done = $step['next_offset'] >= $total;
