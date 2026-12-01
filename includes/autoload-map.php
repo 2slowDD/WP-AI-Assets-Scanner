@@ -42,6 +42,7 @@ return [
     'DrSpeedAIAS\\Scanner\\UrlPattern'      => 'includes/scanner/class-url-pattern.php',
     'DrSpeedAIAS\\Scanner\\LastPushSyncUndo' => 'includes/scanner/class-last-push-sync-undo.php',
     'DrSpeedAIAS\\Scanner\\SyncRunLock' => 'includes/scanner/class-sync-run-lock.php',
+    'DrSpeedAIAS\\Scanner\\SyncRun' => 'includes/scanner/class-sync-run.php',
     'DrSpeedAIAS\\Scanner\\SnapshotManager' => 'includes/scanner/class-snapshot-manager.php',
     'DrSpeedAIAS\\Scanner\\GroupVersionManager' => 'includes/scanner/class-group-version-manager.php',
     'DrSpeedAIAS\\Scanner\\Outbox'             => 'includes/scanner/class-outbox.php',
