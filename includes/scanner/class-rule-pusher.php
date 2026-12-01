@@ -23,6 +23,10 @@ class RulePusher {
     private const CU_PLUGIN = 'code-unloader/code-unloader.php';
     private const CU_CLASS  = 'CodeUnloader\\Core\\RuleRepository';
 
+    /** 1.9.14 batched Sync: a batch stops at this many rules, or after the rule that crosses its time budget. */
+    public const BATCH_MAX_RULES = 50;
+    public const BATCH_BUDGET_S  = 8.0;
+
     public function __construct(
         private string $repo = self::CU_CLASS
     ) {}
@@ -217,40 +221,13 @@ class RulePusher {
         }
         $repo = $this->repo;
 
-        // 1.9.13 — Sync NEVER switches a Code Unloader group on. CU's update_group( enabled => 1 )
-        // re-creates an active rule for EVERY group item the group has ever held
-        // (RuleRepository::activate_group_items) — even when the group is already on — and purges
-        // caches for each. Sync appends into the same two groups forever, so switching them on
-        // every time brought back every earlier Sync's rules, including deleted and undone ones,
-        // and the request could run long enough to lose its reply (a 17-rule Sync left 204 rules).
-        // So: a scanner group that is ON is appended to as it is; one that is OFF (switched off
-        // by the operator, or by Undo) is set aside as "<name> vN" — its history kept, never
-        // restored — and a fresh group, which CU creates switched on, takes this Sync's rules.
-        $group_ids         = [];
-        $created_group_ids = [];
-        foreach ( $cu_json['groups'] as $group_def ) {
-            $group_lookup = $this->find_or_create_group( $repo, $group_def['name'], $group_def['description'] ?? '' );
-            if ( ! \is_wp_error( $group_lookup ) && empty( $group_lookup['enabled'] ) ) {
-                $set_aside = ( new GroupVersionManager( $repo ) )->bump_group( (int) $group_lookup['id'], $group_def['name'] );
-                if ( \is_wp_error( $set_aside ) ) {
-                    $group_lookup = $set_aside;
-                } else {
-                    $fresh        = $repo::create_group( $group_def['name'], $group_def['description'] ?? '' );
-                    $group_lookup = \is_wp_error( $fresh ) ? $fresh : [ 'id' => (int) $fresh, 'created' => true, 'enabled' => true ];
-                }
-            }
-            if ( \is_wp_error( $group_lookup ) ) {
-                // Group creation precedes rule iteration, so already_present is genuinely 0 here.
-                return [ 'appended_safe' => 0, 'appended_aggressive' => 0, 'already_present' => 0, 'error_count' => 1, 'error_message' => 'Group create failed: ' . $group_lookup->get_error_message(), 'created_rule_ids' => [], 'group_ids' => [], 'created_group_ids' => [] ];
-            }
-            $gid = (int) $group_lookup['id'];
-            $group_ids[ $group_def['id'] ] = $gid;
-            if ( ! empty( $group_lookup['created'] ) ) {
-                $created_group_ids[] = $gid;
-            }
+        $groups = $this->resolve_sync_groups( $repo, $cu_json );
+        if ( \is_wp_error( $groups ) ) {
+            // Group creation precedes rule iteration, so already_present is genuinely 0 here.
+            return [ 'appended_safe' => 0, 'appended_aggressive' => 0, 'already_present' => 0, 'error_count' => 1, 'error_message' => 'Group create failed: ' . $groups->get_error_message(), 'created_rule_ids' => [], 'group_ids' => [], 'created_group_ids' => [] ];
         }
-        $safe_group_id       = $group_ids[1] ?? null;
-        $aggressive_group_id = $group_ids[2] ?? null;
+        $safe_group_id       = $groups['safe'];
+        $aggressive_group_id = $groups['aggressive'];
 
         $appended_safe = 0; $appended_aggressive = 0; $already_present = 0; $error_count = 0; $first_error = '';
         $inserted_rule_ids = [];
@@ -301,12 +278,127 @@ class RulePusher {
 
         // No enable call here (1.9.13): every group used above is already on — see the group loop.
 
-        return [ 'appended_safe' => $appended_safe, 'appended_aggressive' => $appended_aggressive, 'already_present' => $already_present, 'error_count' => 0, 'error_message' => '', 'created_rule_ids' => $inserted_rule_ids, 'group_ids' => array_values( $group_ids ), 'created_group_ids' => array_values( array_unique( $created_group_ids ) ) ];
+        return [ 'appended_safe' => $appended_safe, 'appended_aggressive' => $appended_aggressive, 'already_present' => $already_present, 'error_count' => 0, 'error_message' => '', 'created_rule_ids' => $inserted_rule_ids, 'group_ids' => $groups['ids'], 'created_group_ids' => $groups['created'] ];
+    }
+
+    /**
+     * 1.9.14 — one batch of a batched Sync (spec Rev 4 §4.2 step 4). Starts at $start, stops after
+     * the rule that crosses $deadline or at BATCH_MAX_RULES, never at 0. Records every created
+     * group and rule in $run as it goes; a rule CU refuses is skipped and counted (D7) — no
+     * batch-wide rollback. A rule already present that this run added is not counted again.
+     * R6/R8: once a save finds the run closed elsewhere (Push / legacy Sync / Undo in another
+     * request), the batch stops; the caller reads $run->closed().
+     *
+     * @return array{processed:int,next_offset:int}|array{error:string,processed:int,next_offset:int}
+     * @throws \RuntimeException if Code Unloader is not active.
+     */
+    public function sync_batch( array $cu_json, int $start, float $deadline, SyncRun $run ): array {
+        if ( ! $this->can_push() ) {
+            throw new \RuntimeException( 'Code Unloader is not active or RuleRepository class not found.' );
+        }
+        $repo   = $this->repo;
+        $groups = $this->resolve_sync_groups( $repo, $cu_json );
+        if ( \is_wp_error( $groups ) ) {
+            return [ 'error' => 'Group create failed: ' . $groups->get_error_message(), 'processed' => 0, 'next_offset' => $start ];
+        }
+        foreach ( $groups['ids'] as $gid ) {
+            $run->add_group( $gid, in_array( $gid, $groups['created'], true ) );
+        }
+
+        $rules = array_values( $cu_json['rules'] );
+        $total = count( $rules );
+        $i     = $start;
+        while ( $i < $total ) {
+            $rule                = $rules[ $i ];
+            $rule['device_type'] = $rule['device_type'] ?? 'all';
+            $target              = 1 === $rule['group_id'] ? $groups['safe'] : $groups['aggressive'];
+            $payload             = $this->build_rule_payload( $rule, $target );
+            $dup                 = $repo::find_duplicate( $payload );
+            if ( null !== $dup ) {
+                if ( ! $run->owns( (int) $dup->id ) ) {
+                    $run->count_present();
+                }
+            } elseif ( null !== $target && self::covers( $this->present_devices_by_probe( $repo, $payload ), self::needed_devices( $payload['device_type'] ) ) ) {
+                $run->count_present();
+            } else {
+                $result = $repo::create_rule( $payload );
+                if ( \is_wp_error( $result ) ) {
+                    $msg = $result->get_error_message();
+                    if ( str_contains( $msg, 'Duplicate entry' ) || str_contains( $msg, 'uniq_rule' ) ) {
+                        $run->count_present();
+                    } else {
+                        $run->count_failed( $msg );
+                    }
+                } else {
+                    $run->add_rule( (int) $result, 1 === $rule['group_id'] );
+                }
+            }
+            $i++;
+            $run->set_mark( $i );
+            if ( $run->closed() ) {
+                break;
+            }
+            if ( $i - $start >= self::BATCH_MAX_RULES || $this->now() >= $deadline ) {
+                break;
+            }
+        }
+        return [ 'processed' => $i - $start, 'next_offset' => $i ];
+    }
+
+    /** Clock seam for the budget test only; production reads microtime. */
+    protected function now(): float {
+        return microtime( true );
     }
 
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * Resolve the scanner groups a Sync appends into — shared by sync() and sync_batch().
+     *
+     * 1.9.13 — Sync NEVER switches a Code Unloader group on. CU's update_group( enabled => 1 )
+     * re-creates an active rule for EVERY group item the group has ever held
+     * (RuleRepository::activate_group_items) — even when the group is already on — and purges
+     * caches for each. Sync appends into the same two groups forever, so switching them on
+     * every time brought back every earlier Sync's rules, including deleted and undone ones,
+     * and the request could run long enough to lose its reply (a 17-rule Sync left 204 rules).
+     * So: a scanner group that is ON is appended to as it is; one that is OFF (switched off
+     * by the operator, or by Undo) is set aside as "<name> vN" — its history kept, never
+     * restored — and a fresh group, which CU creates switched on, takes this Sync's rules.
+     *
+     * @return array{safe:?int,aggressive:?int,ids:int[],created:int[]}|\WP_Error
+     */
+    private function resolve_sync_groups( string $repo, array $cu_json ): array|\WP_Error {
+        $group_ids         = [];
+        $created_group_ids = [];
+        foreach ( $cu_json['groups'] as $group_def ) {
+            $group_lookup = $this->find_or_create_group( $repo, $group_def['name'], $group_def['description'] ?? '' );
+            if ( ! \is_wp_error( $group_lookup ) && empty( $group_lookup['enabled'] ) ) {
+                $set_aside = ( new GroupVersionManager( $repo ) )->bump_group( (int) $group_lookup['id'], $group_def['name'] );
+                if ( \is_wp_error( $set_aside ) ) {
+                    $group_lookup = $set_aside;
+                } else {
+                    $fresh        = $repo::create_group( $group_def['name'], $group_def['description'] ?? '' );
+                    $group_lookup = \is_wp_error( $fresh ) ? $fresh : [ 'id' => (int) $fresh, 'created' => true, 'enabled' => true ];
+                }
+            }
+            if ( \is_wp_error( $group_lookup ) ) {
+                return $group_lookup;
+            }
+            $gid = (int) $group_lookup['id'];
+            $group_ids[ $group_def['id'] ] = $gid;
+            if ( ! empty( $group_lookup['created'] ) ) {
+                $created_group_ids[] = $gid;
+            }
+        }
+        return [
+            'safe'       => $group_ids[1] ?? null,
+            'aggressive' => $group_ids[2] ?? null,
+            'ids'        => array_values( $group_ids ),
+            'created'    => array_values( array_unique( $created_group_ids ) ),
+        ];
+    }
 
     /**
      * Create fresh scanner groups and insert rules.

@@ -2,6 +2,7 @@
 namespace DrSpeedAIAS\Tests;
 
 use DrSpeedAIAS\Scanner\RulePusher;
+use DrSpeedAIAS\Scanner\SyncRun;
 use WP_Mock\Tools\TestCase;
 
 // FakeRuleRepository is defined in SnapshotManagerTest.php.
@@ -15,11 +16,21 @@ require_once __DIR__ . '/SnapshotManagerTest.php';
  */
 class RulePusherTest extends TestCase {
 
+    /** In-memory wp_options for the SyncRun (1.9.14) tests. */
+    private array $options = [];
+
     public function setUp(): void {
         parent::setUp();
         \WP_Mock::setUp();
         // FakeRuleRepository is defined in SnapshotManagerTest.php — loaded by PHPUnit
         FakeRuleRepository::reset();
+        $this->options = [];
+        \WP_Mock::userFunction( 'get_option' )->andReturnUsing( fn( $n, $d = false ) => array_key_exists( $n, $this->options ) ? $this->options[ $n ] : $d );
+        \WP_Mock::userFunction( 'update_option' )->andReturnUsing( function ( $n, $v ) { $this->options[ $n ] = $v; return true; } );
+        \WP_Mock::userFunction( 'delete_option' )->andReturnUsing( function ( $n ) { unset( $this->options[ $n ] ); return true; } );
+        \WP_Mock::userFunction( 'sanitize_text_field' )->andReturnUsing( fn( $v ) => (string) $v );
+        \WP_Mock::userFunction( 'absint' )->andReturnUsing( fn( $v ) => abs( (int) $v ) );
+        \WP_Mock::userFunction( 'wp_cache_delete' )->andReturn( true );
     }
 
     public function tearDown(): void {
@@ -537,5 +548,89 @@ class RulePusherTest extends TestCase {
         // proving the override is wired and the assertFalse above is not vacuous.
         ( new RulePusher( get_class( $repo ) ) )->already_present_by_pattern( $this->coverage_json( [ $this->scan_rule( 'h', 'desktop' ) ] ) );
         $this->assertTrue( $repo::$bulk_called, 'already_present_by_pattern() reads get_all_rules through the same double' );
+    }
+
+    // -------------------------------------------------------------------------
+    // 1.9.14 — sync_batch() (spec Rev 4 §4.2 step 4, D3, D7; AC-2, AC-12)
+    // -------------------------------------------------------------------------
+
+    private function batch_json( int $n, array $refuse = [] ): array {
+        $rules = [];
+        for ( $i = 0; $i < $n; $i++ ) {
+            $rules[] = [ 'url_pattern' => 'https://example.com/', 'match_type' => 'exact', 'asset_handle' => in_array( $i, $refuse, true ) ? "bad-$i" : "h-$i", 'asset_type' => 'js', 'group_id' => 2, 'source_label' => 'AA Scanner' ];
+        }
+        return [ 'groups' => [ [ 'id' => 1, 'name' => 'AA Scanner — Safe', 'description' => '' ], [ 'id' => 2, 'name' => 'AA Scanner — Aggressive', 'description' => '' ] ], 'rules' => $rules ];
+    }
+
+    public function test_sync_batch_stops_at_50_and_never_at_0(): void {
+        \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+        [ , $run ] = SyncRun::resolve( 'job', 'h', 0 );
+        $pusher = new RulePusher( FakeRuleRepository::class );
+        $step = $pusher->sync_batch( $this->batch_json( 120 ), 0, microtime( true ) + 60, $run );
+        $this->assertSame( [ 'processed' => 50, 'next_offset' => 50 ], $step );
+        $step = $pusher->sync_batch( $this->batch_json( 120 ), 50, microtime( true ) - 1, $run );   // deadline already passed
+        $this->assertSame( 1, $step['processed'], 'at least one rule per batch' );
+    }
+
+    public function test_sync_batch_skips_a_refused_rule_and_keeps_the_rest(): void {
+        \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+        $refusing = new class extends FakeRuleRepository {
+            public static function create_rule( array $data ): int|\WP_Error {
+                return str_starts_with( $data['asset_handle'], 'bad-' ) ? new \WP_Error( 'db_error', 'Data too long for column' ) : parent::create_rule( $data );
+            }
+        };
+        [ , $run ] = SyncRun::resolve( 'job', 'h', 0 );
+        ( new RulePusher( get_class( $refusing ) ) )->sync_batch( $this->batch_json( 5, [ 2 ] ), 0, microtime( true ) + 60, $run );
+        $this->assertCount( 4, FakeRuleRepository::$rules );
+        $this->assertSame( 1, $run->totals()['failed'] );
+        $this->assertSame( 'Data too long for column', $run->totals()['first_error'] );
+        $this->assertSame( 4, $run->totals()['appended_aggressive'] );
+    }
+
+    public function test_sync_batch_does_not_count_the_runs_own_rows_again(): void {
+        \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+        [ , $run ] = SyncRun::resolve( 'job', 'h', 0 );
+        $pusher = new RulePusher( FakeRuleRepository::class );
+        $pusher->sync_batch( $this->batch_json( 3 ), 0, microtime( true ) + 60, $run );
+        $pusher->sync_batch( $this->batch_json( 3 ), 0, microtime( true ) + 60, $run );   // a re-pass below the mark
+        $this->assertSame( 0, $run->totals()['already_present'] );
+        $this->assertSame( 3, $run->totals()['appended_aggressive'] );
+    }
+
+    public function test_missing_device_type_defaults_to_all(): void {
+        \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+        [ , $run ] = SyncRun::resolve( 'job', 'h', 0 );
+        ( new RulePusher( FakeRuleRepository::class ) )->sync_batch( $this->batch_json( 1 ), 0, microtime( true ) + 60, $run );
+        $this->assertSame( 'all', FakeRuleRepository::$rules[0]['device_type'] );
+    }
+
+    /** The extracted resolve_sync_groups() hands a group failure to both callers: sync()'s 1.9.13 error summary is unchanged, sync_batch() reports it and processes nothing. */
+    public function test_group_create_failure_reaches_sync_and_sync_batch(): void {
+        \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+        $failing = new class extends FakeRuleRepository {
+            public static function create_group( string $name, string $description = '' ): int|\WP_Error {
+                return new \WP_Error( 'db_error', 'no group' );
+            }
+        };
+        $pusher = new RulePusher( get_class( $failing ) );
+        $this->assertSame(
+            [ 'appended_safe' => 0, 'appended_aggressive' => 0, 'already_present' => 0, 'error_count' => 1, 'error_message' => 'Group create failed: no group', 'created_rule_ids' => [], 'group_ids' => [], 'created_group_ids' => [] ],
+            $pusher->sync( $this->batch_json( 2 ) )
+        );
+        [ , $run ] = SyncRun::resolve( 'job', 'h', 0 );
+        $this->assertSame( [ 'error' => 'Group create failed: no group', 'processed' => 0, 'next_offset' => 7 ], $pusher->sync_batch( $this->batch_json( 10 ), 7, microtime( true ) + 60, $run ) );
+        $this->assertSame( [], FakeRuleRepository::$rules );
+    }
+
+    /** R6/R8 — a run closed elsewhere (Push / legacy Sync / Undo in another request) stops the batch right after the save that finds it closed. */
+    public function test_sync_batch_stops_when_the_run_is_closed_elsewhere(): void {
+        \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+        [ , $run ] = SyncRun::resolve( 'job', 'h', 0 );
+        $this->options[ SyncRun::OPTION ]['complete'] = true;   // another request closed the run
+        $step = ( new RulePusher( FakeRuleRepository::class ) )->sync_batch( $this->batch_json( 10 ), 0, microtime( true ) + 60, $run );
+        $this->assertSame( [ 'processed' => 1, 'next_offset' => 1 ], $step, 'stops right after the first rule\'s set_mark' );
+        $this->assertTrue( $run->closed() );
+        $this->assertSame( 0, $this->options[ SyncRun::OPTION ]['mark'], 'nothing written to the closed run record' );
+        $this->assertArrayNotHasKey( 'drspeed_aias_last_push_sync_undo', $this->options, 'no Undo record written for a closed run' );
     }
 }
