@@ -270,7 +270,13 @@ namespace {
             'error_message'      => '',
         )
     );
-    assert_same( false, $undo->state_for_ui()['available'], 'empty sync summary clears stale manifest state' );
+    // 1.9.13 — a Sync that created nothing keeps the previous record (undo spec Backend item 4).
+    assert_same( true, $undo->state_for_ui()['available'], 'empty sync summary keeps the previous manifest undoable' );
+    assert_same( 'job-123', get_option( 'drspeed_aias_last_push_sync_undo' )['job_id'] ?? null, 'the kept manifest is the earlier sync, unchanged' );
+
+    // A Push that created nothing still clears it (Push retires the previous scanner groups).
+    $undo->store_from_summary( 'push', 'job-empty-push', array( 'created_rule_ids' => array() ) );
+    assert_same( false, $undo->state_for_ui()['available'], 'empty push summary clears the manifest' );
 
     $undo->store_from_summary( 'sync', 'job-123', $sync );
 

@@ -271,6 +271,31 @@ class SyncScopeHandlersTest extends TestCase {
         $this->assertArrayNotHasKey( $other_gid, FakeRuleRepository::$updated_groups, 'the pre-existing group was not touched' );
     }
 
+    /**
+     * 1.9.13 — a repeat Sync that creates nothing (every rule already present, e.g. a retry after
+     * the first Sync's reply was lost) keeps the first Sync undoable. Before, it deleted the
+     * manifest and the first Sync's rules could no longer be undone.
+     */
+    public function test_repeat_sync_with_nothing_new_keeps_the_first_sync_undoable(): void {
+        $this->stub( $this->fixture_a() );
+        $ajax = new ScannerAjax();
+        $ajax->sync_to_cu();
+        $first_ids = $this->captured['created_rule_ids'];
+        $this->assertCount( 6, $first_ids, 'precondition: the first Sync created the 6 home rules' );
+
+        $this->captured = null;
+        $ajax->sync_to_cu();
+        $this->assertNull( $this->error );
+        $this->assertSame( [ 0, 0, 6 ], [ $this->captured['appended_safe'], $this->captured['appended_aggressive'], $this->captured['already_present'] ], 'the repeat Sync found all 6 present' );
+        $this->assertTrue( $this->captured['undo_state']['available'], 'Undo stays available after the no-op Sync' );
+        $this->assertSame( $first_ids, $this->options['drspeed_aias_last_push_sync_undo']['rule_ids'], 'the kept manifest is the first Sync\'s' );
+
+        $this->captured = null;
+        $ajax->undo_last_push_sync();
+        $this->assertSame( 6, $this->captured['deleted_rule_count'], 'Undo removes the first Sync\'s 6 rules' );
+        $this->assertCount( 0, FakeRuleRepository::$rules );
+    }
+
     // -------------------------------------------------------------- AC-8
     public function test_ac8_only_host_match_and_pattern_match_survive(): void {
         $json = $this->fixture_a( [ 'https://site.test/', 'https://ext.test/p' ] );

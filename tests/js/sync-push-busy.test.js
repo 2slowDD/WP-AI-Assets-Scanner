@@ -104,7 +104,7 @@ test('Sync network failure: the line empties and both buttons are back', async (
   assertIdle(t, 'sync network failure');
   assert.strictEqual(t.sync.disabled, false, 'Sync is re-enabled (unchanged)');
   assert.strictEqual(t.push.disabled, false, 'Push is released');
-  assert.ok(t.h.els['cu-push-result'].innerHTML.includes('Sync failed — check server error logs.'), 'the failure notice still renders');
+  assert.ok(t.h.els['cu-push-result'].innerHTML.includes('No reply from the server. The Sync may still have gone through.'), 'the no-reply notice renders (1.9.13 wording)');
 });
 
 test('Sync while Push is already disabled (re-scan, sync-only): Push stays disabled afterwards', async () => {
@@ -158,7 +158,7 @@ test('Push network failure: the line empties and both buttons are back', async (
   assertIdle(t, 'push network failure');
   assert.strictEqual(t.push.disabled, false, 'Push is re-enabled (unchanged)');
   assert.strictEqual(t.sync.disabled, false, 'Sync is released');
-  assert.ok(t.h.els['cu-push-result'].innerHTML.includes('Push failed — check server error logs.'), 'the failure notice still renders');
+  assert.ok(t.h.els['cu-push-result'].innerHTML.includes('No reply from the server. The Push may still have gone through.'), 'the no-reply notice renders (1.9.13 wording)');
 });
 
 test('Push needs_confirm -> Cancel: the line is empty while the dialog is up; then both buttons are back', async () => {

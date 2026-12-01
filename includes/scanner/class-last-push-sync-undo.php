@@ -10,7 +10,15 @@ class LastPushSyncUndo {
         $rule_ids = $this->positive_ints( $summary['created_rule_ids'] ?? array() );
 
         if ( empty( $rule_ids ) ) {
-            delete_option( self::OPTION );
+            // 1.9.13 — a Sync that created nothing changed nothing, so the previous record is
+            // still the last change and stays undoable (undo spec 2026-07-01, Backend item 4:
+            // store "only if at least one rule was created"). Clearing it here made a repeat
+            // Sync — or a retry after a lost reply — strand the earlier rules without Undo.
+            // A Push keeps clearing: it retires the previous scanner groups, so an older
+            // record would point into groups that are no longer live.
+            if ( 'sync' !== $operation ) {
+                delete_option( self::OPTION );
+            }
             return;
         }
 
