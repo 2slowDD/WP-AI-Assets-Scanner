@@ -261,7 +261,13 @@ class RulePusherTest extends TestCase {
         $this->assertSame( 1, $stats['already_present'], 'normalized duplicate must count as already_present' );
     }
 
-    public function test_sync_re_enables_a_disabled_aggressive_group(): void {
+    /**
+     * 1.9.13 — a switched-off scanner group is set aside, never switched back on. Code Unloader's
+     * update_group( enabled => 1 ) re-creates every rule the group ever held; Sync instead renames
+     * the off group "<name> vN" (still off, history kept) and appends into a fresh group, which
+     * CU creates switched on. Replaces the pre-1.9.13 "Sync re-enables a disabled group" pin.
+     */
+    public function test_sync_sets_a_switched_off_group_aside_and_appends_into_a_fresh_one(): void {
         \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
         \WP_Mock::userFunction( 'get_current_user_id' )->andReturn( 1 );
         FakeRuleRepository::$groups = [
@@ -270,11 +276,52 @@ class RulePusherTest extends TestCase {
         ];
         FakeRuleRepository::$rules = [];
 
-        ( new RulePusher( FakeRuleRepository::class ) )->sync( $this->full_cu_json() );
+        $stats = ( new RulePusher( FakeRuleRepository::class ) )->sync( $this->full_cu_json() );
 
-        $by_name = array_column( FakeRuleRepository::$groups, 'enabled', 'name' );
-        $this->assertSame( 1, $by_name['AA Scanner — Safe'] );
-        $this->assertSame( 1, $by_name['AA Scanner — Aggressive'], 'Sync must re-enable a disabled Aggressive group' );
+        $this->assertSame( 0, $stats['error_count'] );
+        $by_id = array_column( FakeRuleRepository::$groups, null, 'id' );
+        $this->assertSame( 'AA Scanner — Aggressive v1', $by_id[51]['name'], 'the switched-off group is set aside as v1' );
+        $this->assertSame( 0, $by_id[51]['enabled'], 'and stays off' );
+        $fresh = array_values( array_filter( FakeRuleRepository::$groups, fn( $g ) => 'AA Scanner — Aggressive' === $g['name'] ) );
+        $this->assertCount( 1, $fresh, 'one fresh Aggressive group' );
+        $this->assertSame( 1, $fresh[0]['enabled'], 'created switched on' );
+        $this->assertContains( (int) $fresh[0]['id'], $stats['created_group_ids'], 'Undo can switch the fresh group off again' );
+        $agg_rules = array_filter( FakeRuleRepository::$rules, fn( $r ) => $r['group_id'] === (int) $fresh[0]['id'] );
+        $this->assertCount( 1, $agg_rules, 'the Aggressive rule went into the fresh group' );
+        foreach ( FakeRuleRepository::$updated_groups as $id => $data ) {
+            $this->assertArrayNotHasKey( 'enabled', $data, "Sync never sends an enabled flag (group $id)" );
+        }
+    }
+
+    /**
+     * 1.9.13 — the reported failure: 17 rules synced, ~200 appeared. This fake behaves like Code
+     * Unloader 1.4.12: switching a group on re-creates every rule the group ever held. Sync into
+     * groups that are already on must add exactly its own rules.
+     */
+    public function test_sync_into_groups_that_are_on_adds_only_its_own_rules(): void {
+        \WP_Mock::userFunction( 'is_plugin_active' )->andReturn( true );
+        \WP_Mock::userFunction( 'get_current_user_id' )->andReturn( 1 );
+        $cu_like = new class extends FakeRuleRepository {
+            public static function update_group( int $id, array $data ): bool {
+                if ( ! empty( $data['enabled'] ) ) {
+                    for ( $i = 1; $i <= 200; $i++ ) {   // the group's stored history comes back
+                        parent::create_rule( [ 'url_pattern' => "https://example.com/old-$i", 'match_type' => 'exact', 'asset_handle' => "old-$i", 'asset_type' => 'js', 'device_type' => 'all', 'group_id' => $id ] );
+                    }
+                }
+                return parent::update_group( $id, $data );
+            }
+        };
+        FakeRuleRepository::$groups = [
+            [ 'id' => 50, 'name' => 'AA Scanner — Safe',       'enabled' => 1 ],
+            [ 'id' => 51, 'name' => 'AA Scanner — Aggressive', 'enabled' => 1 ],
+        ];
+        FakeRuleRepository::$rules = [];
+
+        $stats = ( new RulePusher( get_class( $cu_like ) ) )->sync( $this->full_cu_json() );
+
+        $this->assertSame( 2, $stats['appended_safe'] + $stats['appended_aggressive'] );
+        $this->assertCount( 2, FakeRuleRepository::$rules, 'Code Unloader holds exactly the two synced rules — no history brought back' );
+        $this->assertSame( [], FakeRuleRepository::$updated_groups, 'no group was switched or renamed' );
     }
 
     public function test_sync_rollback_deletes_only_this_run_inserts_on_error(): void {

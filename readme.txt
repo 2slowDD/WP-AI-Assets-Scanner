@@ -154,6 +154,9 @@ Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/pri
 = 1.9.13 =
 * Changed: the "Some pages couldn't be fully scanned" notice sits below the page results, under Run Another Scan.
 * Changed: status text in the results table takes its row's background colour.
+* Fixed: Sync adds only this scan's rules to Code Unloader; it no longer brings back rules from earlier Syncs (including deleted and undone ones), which could add hundreds of rules and make Sync time out.
+* Fixed: a Sync that adds nothing no longer clears Undo for the earlier Sync.
+* Fixed: when Sync, Push or Undo gets no valid reply, the message says the change may still have gone through and shows the HTTP status, instead of "failed".
 
 = 1.9.12 =
 * Added: a page that redirects the scanner to another page or site reads "Not scanned: redirected to …" in the results, and the banner says no rules were made and no credit was used; during the scan its live row reads "Not scanned: redirected".

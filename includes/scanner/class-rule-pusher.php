@@ -217,10 +217,28 @@ class RulePusher {
         }
         $repo = $this->repo;
 
+        // 1.9.13 — Sync NEVER switches a Code Unloader group on. CU's update_group( enabled => 1 )
+        // re-creates an active rule for EVERY group item the group has ever held
+        // (RuleRepository::activate_group_items) — even when the group is already on — and purges
+        // caches for each. Sync appends into the same two groups forever, so switching them on
+        // every time brought back every earlier Sync's rules, including deleted and undone ones,
+        // and the request could run long enough to lose its reply (a 17-rule Sync left 204 rules).
+        // So: a scanner group that is ON is appended to as it is; one that is OFF (switched off
+        // by the operator, or by Undo) is set aside as "<name> vN" — its history kept, never
+        // restored — and a fresh group, which CU creates switched on, takes this Sync's rules.
         $group_ids         = [];
         $created_group_ids = [];
         foreach ( $cu_json['groups'] as $group_def ) {
             $group_lookup = $this->find_or_create_group( $repo, $group_def['name'], $group_def['description'] ?? '' );
+            if ( ! \is_wp_error( $group_lookup ) && empty( $group_lookup['enabled'] ) ) {
+                $set_aside = ( new GroupVersionManager( $repo ) )->bump_group( (int) $group_lookup['id'], $group_def['name'] );
+                if ( \is_wp_error( $set_aside ) ) {
+                    $group_lookup = $set_aside;
+                } else {
+                    $fresh        = $repo::create_group( $group_def['name'], $group_def['description'] ?? '' );
+                    $group_lookup = \is_wp_error( $fresh ) ? $fresh : [ 'id' => (int) $fresh, 'created' => true, 'enabled' => true ];
+                }
+            }
             if ( \is_wp_error( $group_lookup ) ) {
                 // Group creation precedes rule iteration, so already_present is genuinely 0 here.
                 return [ 'appended_safe' => 0, 'appended_aggressive' => 0, 'already_present' => 0, 'error_count' => 1, 'error_message' => 'Group create failed: ' . $group_lookup->get_error_message(), 'created_rule_ids' => [], 'group_ids' => [], 'created_group_ids' => [] ];
@@ -281,7 +299,7 @@ class RulePusher {
             return [ 'appended_safe' => 0, 'appended_aggressive' => 0, 'already_present' => $already_present, 'error_count' => $error_count, 'error_message' => $first_error, 'created_rule_ids' => [], 'group_ids' => [], 'created_group_ids' => [] ];
         }
 
-        $this->enable_both_groups( $repo, $safe_group_id, $aggressive_group_id );
+        // No enable call here (1.9.13): every group used above is already on — see the group loop.
 
         return [ 'appended_safe' => $appended_safe, 'appended_aggressive' => $appended_aggressive, 'already_present' => $already_present, 'error_count' => 0, 'error_message' => '', 'created_rule_ids' => $inserted_rule_ids, 'group_ids' => array_values( $group_ids ), 'created_group_ids' => array_values( array_unique( $created_group_ids ) ) ];
     }
@@ -494,7 +512,11 @@ class RulePusher {
      * create it. The bump flow guarantees at most one un-versioned group per base
      * name; if (abnormally) more than one exists, the highest id (most recent) wins.
      *
-     * @return array{id:int,created:bool}|\WP_Error
+     * `enabled` is the group's state BEFORE this Sync: a found group reports its `enabled`
+     * column (a row without one is treated as on, so it is never re-enabled — re-enabling is
+     * what re-creates every stored group item); a group created here starts enabled in CU.
+     *
+     * @return array{id:int,created:bool,enabled:bool}|\WP_Error
      */
     private function find_or_create_group( string $repo, string $name, string $description ): array|\WP_Error {
         $match = null;
@@ -505,6 +527,7 @@ class RulePusher {
             return [
                 'id'      => (int) $match->id,
                 'created' => false,
+                'enabled' => ! isset( $match->enabled ) || 0 !== (int) $match->enabled,
             ];
         }
 
@@ -516,6 +539,7 @@ class RulePusher {
         return [
             'id'      => (int) $created,
             'created' => true,
+            'enabled' => true,
         ];
     }
 

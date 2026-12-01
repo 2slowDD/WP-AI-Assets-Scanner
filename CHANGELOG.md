@@ -10,6 +10,11 @@ All notable changes to AI Assets Scanner are documented here.
 - The "Some pages couldn't be fully scanned" notice now sits below the page results, under Run Another Scan, so the results come first. The "scan stopped" and re-queue notices, which carry their own buttons, stay at the top.
 - Status text in the results table takes its row's background colour (a light-green row no longer shows a cream status label).
 
+### Fixed
+- **Sync adds only this scan's rules.** Syncing into Code Unloader no longer brings back rules from earlier Syncs. Sync used to switch the two scanner groups on every time, and Code Unloader then re-created every rule those groups had ever held, including deleted and undone ones (a 17-rule Sync could leave hundreds of rules). The long run that caused also made Sync time out. Sync now never switches a group on: a group that is on is added to as it is, and a group that is off (switched off by hand or by Undo) is kept as "AA Scanner — … vN" and a fresh group takes the new rules.
+- **Undo survives a repeat Sync.** A Sync that adds nothing (every rule already present) no longer clears Undo, so the earlier Sync can still be undone. Before, retrying a Sync whose reply was lost left its rules in Code Unloader with no way to undo them.
+- **No more "Sync failed" for a Sync that went through.** When Sync, Push or Undo gets no valid reply from the server, the message now says the change may still have gone through, shows the HTTP status and the start of the reply, and says what to do next.
+
 ---
 
 ## 1.9.12 — 2026-11-22

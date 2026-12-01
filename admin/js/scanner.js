@@ -70,7 +70,40 @@
         });
         const fetchOpts = { method: 'POST', body: form };
         if (opts && opts.signal) fetchOpts.signal = opts.signal;
-        return fetch(ajax, fetchOpts).then(r => r.json());
+        // 1.9.13 — parse the text ourselves so a non-JSON reply (a PHP warning printed before the
+        // JSON, a PHP time/memory-limit page, a proxy 502/504 or a firewall page) rejects with the
+        // HTTP status and the reply text attached; cuNoReplyNotice() shows both. Same outcomes as
+        // r.json() otherwise: JSON resolves, anything else rejects, an abort is still an AbortError.
+        return fetch(ajax, fetchOpts).then(r => r.text().then(text => {
+            try {
+                return JSON.parse(text);
+            } catch (_e) {
+                const err = new Error('The server reply was not valid JSON (HTTP ' + r.status + ').');
+                err.cuHttpStatus = r.status;
+                err.cuReplyText  = text;
+                throw err;
+            }
+        }));
+    }
+
+    // 1.9.13 — a Sync / Push / Undo request got no valid reply. The write may still have completed on
+    // the server (a lost Sync reply once left all its rules in place), so say that instead of
+    // "failed", and show the HTTP status and the start of the reply so the cause can be read off the
+    // screen. The reply is shown as plain text: tags stripped, whitespace collapsed, 200 characters,
+    // escaped. A rejection without a status is a network failure (no reply at all).
+    function cuNoReplyNotice(action, err) {
+        const status  = err && Number(err.cuHttpStatus) > 0 ? Number(err.cuHttpStatus) : 0;
+        const raw     = err && typeof err.cuReplyText === 'string' ? err.cuReplyText : '';
+        const snippet = raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        const what    = status ? 'No valid reply from the server (HTTP ' + status + ').' : 'No reply from the server.';
+        const next    = {
+            sync: 'The Sync may still have gone through. Reload the page to see the current state; running Sync again is safe.',
+            push: 'The Push may still have gone through. Reload the page and check Code Unloader before pushing again.',
+            undo: 'The undo may still have gone through. Reload the page to see the current state.',
+        }[action] || '';
+        return '<div class="notice notice-error"><p>' + esc(what + ' ' + next)
+            + (snippet ? '<br>' + esc('The reply started with: ' + snippet) : '')
+            + '</p></div>';
     }
 
     // Recursively append a value to a FormData using PHP's bracket array syntax,
@@ -4459,9 +4492,9 @@
                 el.innerHTML = `<div class="notice notice-error"><p>Error: ${esc(res.data)}</p></div>`;
                 btn.disabled = false;
             }
-        }).catch(() => {
+        }).catch(err => {
             const el = document.getElementById('cu-push-result');
-            el.innerHTML = `<div class="notice notice-error"><p>Push failed — check server error logs.</p></div>`;
+            el.innerHTML = cuNoReplyNotice('push', err);
             btn.disabled = false;
         });
     }
@@ -4492,9 +4525,9 @@
                 el.innerHTML = `<div class="notice notice-error"><p>Error: ${esc(res.data)}</p></div>`;
                 btn.disabled = false;
             }
-        }).catch(() => {
+        }).catch(err => {
             const el = document.getElementById('cu-push-result');
-            el.innerHTML = `<div class="notice notice-error"><p>Sync failed — check server error logs.</p></div>`;
+            el.innerHTML = cuNoReplyNotice('sync', err);
             btn.disabled = false;
         });
     });
@@ -4536,9 +4569,9 @@
                     }
                     setUndoLastPushSyncState(previousState);
                 }
-            }).catch(function () {
+            }).catch(function (err) {
                 if (el) {
-                    el.innerHTML = '<div class="notice notice-error"><p>Undo failed - check server error logs.</p></div>';
+                    el.innerHTML = cuNoReplyNotice('undo', err);
                 }
                 setUndoLastPushSyncState(previousState);
             });

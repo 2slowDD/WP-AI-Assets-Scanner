@@ -197,6 +197,21 @@ function makeEl(id, tagName) {
   };
 }
 
+function withTextBody(fetchFn) {
+  const adapt = function (r) {
+    if (r && typeof r.text !== 'function' && typeof r.json === 'function') {
+      return Object.assign({ status: 200 }, r, {
+        text: () => Promise.resolve(r.json()).then(v => JSON.stringify(v)),
+      });
+    }
+    return r;
+  };
+  return function () {
+    const p = fetchFn.apply(this, arguments);   // a synchronous throw still throws, as before
+    return p && typeof p.then === 'function' ? p.then(adapt) : adapt(p);
+  };
+}
+
 function createHarness(opts = {}) {
   const els = {};
   const ensure = (id) => (els[id] = els[id] || makeEl(id));
@@ -230,6 +245,8 @@ function createHarness(opts = {}) {
    'cu-live-pager', 'cu-live-prev', 'cu-live-next', 'cu-live-page-label',
    'cu-sync-push-busy', 'cu-bypass-lost-panel',
    'step-1'].forEach(ensure);
+  // Extra ids a test needs present BEFORE scanner.js runs (handlers that attach at load, e.g. Undo).
+  (opts.extraIds || []).forEach(ensure);
 
   // 1.8.6 — the Step-3 live table updates each row IN PLACE: handleStatusUpdate looks a row up
   // by its `cu-row-<idx>` id and appends only when it is missing. Rows are createElement'd, so
@@ -292,7 +309,11 @@ function createHarness(opts = {}) {
     sessionStorage: makeStorage(opts.sessionStorage),
     localStorage: makeStorage(opts.localStorage),
     drspeedAias: opts.drspeedAias || { ajaxUrl: '', nonce: 'n', siteUrl: 's', outbox: { state: 'none' } },
-    fetch: opts.fetch || (() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })),  // benign default: detectPlugins() fires fetch on load; a reject here becomes a fatal unhandled rejection (node>=20) after the test's OK.
+    // benign default: detectPlugins() fires fetch on load; a reject here becomes a fatal unhandled rejection (node>=20) after the test's OK.
+    // 1.9.13 — scanner.js post() reads r.text() and parses it itself (a real Response always has
+    // text()). Test fetches that give only json() get a text() serialised from it, status 200;
+    // a test that sets text() itself (a non-JSON reply) is passed through untouched.
+    fetch: withTextBody(opts.fetch || (() => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }))),
     setTimeout: (fn, ms) => { const t = { fn, ms, type: 'timeout', cleared: false }; timers.push(t); return t; },
     clearTimeout: (t) => { if (t) t.cleared = true; },
     setInterval: (fn, ms) => { const t = { fn, ms, type: 'interval', cleared: false }; timers.push(t); return t; },
