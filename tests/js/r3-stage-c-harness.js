@@ -201,7 +201,7 @@ function createHarness(opts = {}) {
   const els = {};
   const ensure = (id) => (els[id] = els[id] || makeEl(id));
   // Pre-create ALL ids scanner.js touches on load (chained addEventListener + others).
-  ['cu-balance-badge', 'cu-balance-num', 'cu-banner-area', 'cu-bot-notice',
+  ['cu-balance-badge', 'cu-balance-num', 'cu-banner-area', 'cu-broken-banner-area', 'cu-bot-notice',
    'cu-btn-cancel', 'cu-btn-discover', 'cu-btn-download', 'cu-btn-next-1',
    'cu-btn-next-1-top', 'cu-btn-push', 'cu-btn-sync', 'cu-credit-badge',
    'cu-credit-deselected', 'cu-credit-num', 'cu-et-result-all', 'cu-excluded-urls',

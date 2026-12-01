@@ -4,6 +4,14 @@ All notable changes to AI Assets Scanner are documented here.
 
 ---
 
+## 1.9.13 — 2026-12-01
+
+### Changed
+- The "Some pages couldn't be fully scanned" notice now sits below the page results, under Run Another Scan, so the results come first. The "scan stopped" and re-queue notices, which carry their own buttons, stay at the top.
+- Status text in the results table takes its row's background colour (a light-green row no longer shows a cream status label).
+
+---
+
 ## 1.9.12 — 2026-11-22
 
 ### Added

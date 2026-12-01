@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    const SCANNER_JS_VERSION = '1.0.11.21';
+    const SCANNER_JS_VERSION = '1.0.11.22';
     console.log( '[AI Assets Scanner] scanner.js v' + SCANNER_JS_VERSION + ' loaded' );
 
     const ajax    = drspeedAias.ajaxUrl;
@@ -2594,6 +2594,10 @@
                 '</div>';
         }
         area.innerHTML = html;
+        // 1.9.13 — the broken banner moved to its own slot below the results; empty it here so
+        // this banner still replaces it, exactly as when both shared #cu-banner-area.
+        var brokenArea = document.getElementById('cu-broken-banner-area');
+        if (brokenArea) brokenArea.innerHTML = '';
 
         // killed has no rule file — hide the download button so it is not
         // shown as a non-functional href="#". Push/sync are already display:none
@@ -4153,9 +4157,12 @@
     }
 
     /**
-     * Renders a dismissable warning banner in #cu-banner-area when any page was
-     * blocked or errored. Noop when bannerData is absent/zeroed. Every word comes from
-     * drspeedAiasReasonCopy (= export_copy_map()), English defaults per key.
+     * Renders a dismissable warning banner in #cu-broken-banner-area (below the page
+     * results; 1.9.13) when any page was blocked or errored. Noop when bannerData is
+     * absent/zeroed. Every word comes from drspeedAiasReasonCopy (= export_copy_map()),
+     * English defaults per key. It still empties #cu-banner-area first, as it did when it
+     * wrote there: this banner and renderPartialBanner's stay mutually exclusive, the
+     * last one rendered wins (renderPartialBanner empties this slot in turn).
      *
      * @param {{ scan_id?: string, pages_blocked?: {desktop:number,mobile:number},
      *            blocked_reasons?: Object<string,number>, blocked_stacks?: Object<string,number>,
@@ -4164,8 +4171,10 @@
      *            total_pages?: number }} bd
      */
     function renderBrokenBanner( bd ) {
-        const area = document.getElementById('cu-banner-area');
+        const top  = document.getElementById('cu-banner-area');
+        const area = document.getElementById('cu-broken-banner-area') || top;
         if ( !area ) return;
+        if ( top ) top.innerHTML = '';
         area.innerHTML = '';
 
         const blocked = subMap( bd.pages_blocked );

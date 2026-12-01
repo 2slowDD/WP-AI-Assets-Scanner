@@ -61,6 +61,30 @@ class ScannerPageMarkupTest extends TestCase {
 	}
 
 	/**
+	 * 1.9.13 — the "Some pages couldn't be fully scanned" notice slot sits below the page results:
+	 * after the bottom Run Another Scan button and the results card, before the Speed Analyzer
+	 * footer, and never inside #cu-banner-area. renderBrokenBanner falls back to the top slot when
+	 * this node is missing, so only this test notices the view losing it.
+	 */
+	public function test_broken_banner_slot_sits_below_the_page_results(): void {
+		$markup = file_get_contents( dirname( __DIR__ ) . '/admin/views/scanner-page.php' );
+
+		$this->assertIsString( $markup );
+		$this->assertSame( 1, substr_count( $markup, 'id="cu-broken-banner-area"' ), 'exactly one slot' );
+		$slot_pos   = strpos( $markup, '<div id="cu-broken-banner-area"' );
+		$button_pos = strrpos( $markup, 'cu-btn-run-another' );
+		$footer_pos = strpos( $markup, 'class="cu-speed-footer"' );
+		$card_end   = strrpos( substr( $markup, 0, (int) $slot_pos ), '</section>' );
+		foreach ( array( $slot_pos, $button_pos, $footer_pos, $card_end ) as $position ) {
+			$this->assertNotFalse( $position );
+		}
+		$this->assertLessThan( $slot_pos, $button_pos, 'below Run Another Scan' );
+		$this->assertLessThan( $card_end, $button_pos, 'the button is inside the closed results card' );
+		$this->assertLessThan( $footer_pos, $slot_pos, 'above the Speed Analyzer footer' );
+		$this->assertMatchesRegularExpression( '#<div id="cu-broken-banner-area" class="cu-broken-banner-area"></div>#', $markup, 'empty, so :empty hides it' );
+	}
+
+	/**
 	 * FU-AAS-BYPASS-STRIPPED-AWARENESS — renderBypassLostPanel returns silently when its node is missing,
 	 * and the Node harness pre-creates ids by NAME, so only this test notices the view losing it. It must
 	 * stay a sibling of the banner area: the banner writers replace #cu-banner-area wholesale, which would

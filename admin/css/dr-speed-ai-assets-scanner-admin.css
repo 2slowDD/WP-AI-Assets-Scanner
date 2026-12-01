@@ -2116,6 +2116,10 @@
 #drspeed-aias-app #step-4 { padding: 24px; }
 #drspeed-aias-app #step-4 > #cu-banner-area:empty { display: none; }
 #drspeed-aias-app #step-4 > #cu-banner-area:not(:empty) { margin: 0 0 14px; }
+/* 1.9.13 — the "Some pages couldn't be fully scanned" notice below the page results. An empty
+   slot takes no grid row (no stray 14px gap); the notice's own WP margin is dropped for the gap. */
+#drspeed-aias-app .cu-broken-banner-area:empty { display: none; }
+#drspeed-aias-app .cu-broken-banner-area > .notice { margin: 0; }
 #drspeed-aias-app .cu-results-shell {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 270px;
@@ -2284,6 +2288,10 @@
 #drspeed-aias-app .cu-url-table td.cu-san { min-width: 0; white-space: nowrap; }
 #drspeed-aias-app .cu-url-table td:nth-child(3) { overflow: hidden; }
 #drspeed-aias-app .cu-url-table .cu-row-status { box-sizing: border-box; max-width: 100%; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
+/* 1.9.13 — the status text takes its row's background (a green delivered-partial row no longer
+   shows a cream pill). Beats every .cu-row-status--* modifier: (1,2,0) over (1,1,0). Text and dot
+   colours stay per status. */
+#drspeed-aias-app .cu-url-table .cu-row-status { background: transparent; }
 #drspeed-aias-app .cu-san-token { padding: 2px 5px; font-size: 12px; }
 #drspeed-aias-app .cu-san-token.is-positive strong { font-size: 12px; font-weight: 800; }
 #drspeed-aias-app .cu-noopt-note { max-width: 150px; font-size: 10px; }

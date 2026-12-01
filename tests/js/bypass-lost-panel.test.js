@@ -122,6 +122,7 @@ async function run() {
   await arm('M3 the banner writers cannot touch the panel', () => {
     const h = render([ROWS.external_yoast]); const T = h.sandbox.window.__cuTest;
     assert.strictEqual(h.els['cu-banner-area'].innerHTML, '', 'nothing written into the banner area');
+    assert.strictEqual(h.els['cu-broken-banner-area'].innerHTML, '', 'nor into the broken-banner slot');
     T.renderPartialBanner({ status: 'user_cancel', pages: [], total_pages: 1 });
     assert.ok(panel(h).includes('optimizer still on'), 'a live partial banner leaves the panel');
   });
@@ -130,7 +131,7 @@ async function run() {
     const h = createHarness(); const p = base([ROWS.external_yoast]);
     p.bannerData = { scan_id: 's', pages_blocked: { desktop: 1, mobile: 0 }, blocked_reasons: { tier2_cf_challenge: 1 } };
     h.sandbox.window.__cuTest.restoreStep4(p);
-    assert.ok(h.els['cu-banner-area'].innerHTML.includes('drspeed-aias-broken-banner'));
+    assert.ok(h.els['cu-broken-banner-area'].innerHTML.includes('drspeed-aias-broken-banner'));
     assert.ok(panel(h).includes('optimizer still on'));
   });
 

@@ -348,6 +348,11 @@
                     </div>
                 </section>
 
+                <?php // 1.9.13 — the "Some pages couldn't be fully scanned" notice (renderBrokenBanner) sits
+                      // below the page results, under Run Another Scan. The killed / partial notices keep
+                      // #cu-banner-area at the top (they carry the Retry / Re-queue buttons). ?>
+                <div id="cu-broken-banner-area" class="cu-broken-banner-area"></div>
+
                 <section class="cu-speed-footer">
                     <img src="<?php echo esc_url( DRSPEED_AIAS_URL . 'admin/images/iconSA-256x256.png' ); ?>" alt="Speed Analyzer">
                     <div><span class="cu-eyebrow">Measure the improvement</span><h3>Compare performance with Speed Analyzer</h3><p>Check how much the applied recommendations improved your pages.</p></div>
