@@ -296,6 +296,46 @@ class SyncScopeHandlersTest extends TestCase {
         $this->assertCount( 0, FakeRuleRepository::$rules );
     }
 
+    /**
+     * 1.9.13 — Sync → Undo → Sync, through the real handlers and the builder's real group names.
+     * Undo switches the groups the first Sync created OFF (their group items stay in Code
+     * Unloader). The second Sync must not switch them back on — CU would re-create every rule
+     * they ever held — but set them aside as "… v1" and append into fresh groups.
+     */
+    public function test_sync_after_undo_sets_the_off_groups_aside_and_starts_fresh(): void {
+        $json           = $this->fixture_a();
+        $json['groups'] = [
+            [ 'id' => 1, 'name' => 'AA Scanner — Safe',       'description' => 'safe' ],
+            [ 'id' => 2, 'name' => 'AA Scanner — Aggressive', 'description' => 'agg' ],
+        ];
+        $this->stub( $json );
+        $ajax = new ScannerAjax();
+        $ajax->sync_to_cu();
+        $first_groups = $this->captured['created_group_ids'];
+        $this->assertCount( 2, $first_groups, 'precondition: the first Sync created both groups' );
+
+        $this->captured = null;
+        $ajax->undo_last_push_sync();
+        $this->assertSame( 2, $this->captured['disabled_group_count'], 'precondition: Undo switched both groups off' );
+        $this->assertCount( 0, FakeRuleRepository::$rules );
+
+        FakeRuleRepository::$updated_groups = [];
+        $this->captured = null;
+        $ajax->sync_to_cu();
+        $this->assertNull( $this->error );
+        $this->assertSame( 6, $this->captured['appended_aggressive'] );
+        $this->assertCount( 6, FakeRuleRepository::$rules, 'exactly this Sync\'s rules' );
+        $by_id = array_column( FakeRuleRepository::$groups, null, 'id' );
+        foreach ( $first_groups as $gid ) {
+            $this->assertMatchesRegularExpression( '/^AA Scanner — (Safe|Aggressive) v1$/', $by_id[ $gid ]['name'], 'the undone group is set aside' );
+            $this->assertSame( 0, $by_id[ $gid ]['enabled'], 'and stays off' );
+        }
+        $this->assertSame( [], array_intersect( $first_groups, $this->captured['created_group_ids'] ), 'fresh groups took the rules' );
+        foreach ( FakeRuleRepository::$updated_groups as $id => $data ) {
+            $this->assertArrayNotHasKey( 'enabled', $data, "the second Sync never switched a group on or off (group $id)" );
+        }
+    }
+
     // -------------------------------------------------------------- AC-8
     public function test_ac8_only_host_match_and_pattern_match_survive(): void {
         $json = $this->fixture_a( [ 'https://site.test/', 'https://ext.test/p' ] );

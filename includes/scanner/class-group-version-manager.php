@@ -55,6 +55,32 @@ class GroupVersionManager {
 	}
 
 	/**
+	 * Set ONE switched-off scanner group aside: rename it to "Base Name vN" — the same name
+	 * bump_scanner_groups() gives every scanner group before a Push. Used by Sync for a scanner
+	 * group that is switched off: re-enabling it would make Code Unloader re-create every rule the
+	 * group ever held (RuleRepository::activate_group_items), so Sync starts a fresh group instead
+	 * and the old one stays as versioned history. Name only: the group is already off, and an
+	 * `enabled` key would make Code Unloader run its (de)activation and a full cache purge for
+	 * nothing. Only the two scanner base names are accepted; anything else is refused untouched.
+	 *
+	 * @return true|\WP_Error
+	 */
+	public function bump_group( int $group_id, string $base_name ): bool|\WP_Error {
+		if ( ! in_array( $base_name, self::SCANNER_GROUPS, true ) ) {
+			return new \WP_Error( 'drspeed_aias_not_scanner_group', 'Only scanner groups can be set aside.' );
+		}
+		$repo     = $this->repo;
+		$new_name = $base_name . ' v' . $this->next_version( (array) $repo::get_all_groups(), $base_name );
+		if ( $repo::update_group( $group_id, [ 'name' => $new_name ] ) === false ) {
+			return new \WP_Error(
+				'drspeed_aias_version_failed',
+				sprintf( 'Failed to rename group "%s"', $base_name )
+			);
+		}
+		return true;
+	}
+
+	/**
 	 * Restore renamed groups to their original base names and re-enable them.
 	 * Safe to call even if bump_scanner_groups() was never called or found nothing.
 	 */
