@@ -45,6 +45,8 @@ return array(
 		'drspeed_aias_free_key_unusable'    => 'aias_free_key_unusable',
 		'drspeed_aias_railway_url'          => 'aias_railway_url',
 		'drspeed_aias_last_push_sync_undo'  => 'aias_last_push_sync_undo',
+		'drspeed_aias_sync_run'             => 'aias_sync_run',
+		'drspeed_aias_sync_run_lock'        => 'aias_sync_run_lock',
 		'drspeed_aias_last_result'          => 'aias_last_result',
 		'drspeed_aias_last_seen_scan_id'    => 'aias_last_seen_scan_id',
 		'drspeed_aias_optimizer_state'      => 'aias_optimizer_state',
