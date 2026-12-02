@@ -72,7 +72,7 @@ class SyncBatchedHandlersTest extends TestCase {
     }
 
     public function tearDown(): void {
-        unset( $_POST['job_id'], $_POST['batch'], $_POST['offset'], $_POST['client'] );
+        unset( $_POST['job_id'], $_POST['batch'], $_POST['offset'], $_POST['client'], $_POST['confirmed'] );
         WP_Mock::tearDown();
         parent::tearDown();
     }
@@ -336,5 +336,39 @@ class SyncBatchedHandlersTest extends TestCase {
         $this->assertTrue( $this->captured['done'] );
         $this->assertCount( 120, FakeRuleRepository::$rules, 'every rule reached Code Unloader' );
         $this->assertSame( 120, $this->captured['run']['appended_aggressive'] );
+    }
+
+    // -------------------------------------------------------------- AC-8 (Push size guard, §4.4)
+    public function test_ac8_push_over_120_is_refused_before_confirm_and_before_any_write(): void {
+        $this->stub( $this->json_n( 121 ) );
+        // An active non-scanner rule: has_active_cu_rules() is true, so a guard placed after the
+        // confirm check would answer needs_confirm instead of the refusal.
+        FakeRuleRepository::$groups = [ [ 'id' => 5, 'name' => 'Manual', 'enabled' => 1 ] ];
+        FakeRuleRepository::$rules  = [ [ 'id' => 1, 'url_pattern' => 'https://site.test/', 'match_type' => 'exact', 'asset_handle' => 'manual',
+                                          'asset_type' => 'js', 'device_type' => 'all', 'group_id' => 5, 'source_label' => 'Manual' ] ];
+        $_POST['client'] = '2';
+        ( new ScannerAjax() )->push_to_cu();
+        $this->assertNull( $this->captured, 'refused before the confirm check: no needs_confirm reply' );
+        $this->assertSame( 'too_many_rules', $this->error['code'] );
+        $this->assertSame( 'This scan has 121 rules — too many to Push in one go. Use Sync instead; it adds them in batches.', $this->error['message'] );
+        $this->assertCount( 1, FakeRuleRepository::$rules, 'no rule written (only the seeded manual rule)' );
+        $this->assertCount( 1, FakeRuleRepository::$groups, 'no group created' );
+        $this->assertSame( [], FakeRuleRepository::$updated_groups, 'no group renamed or switched' );
+    }
+
+    public function test_ac8_old_client_gets_the_plain_string(): void {
+        $this->stub( $this->json_n( 121 ) );
+        unset( $_POST['client'] );
+        ( new ScannerAjax() )->push_to_cu();
+        $this->assertSame( 'This scan has 121 rules — too many to Push in one go. Use Sync instead; it adds them in batches.', $this->error );
+        $this->assertCount( 0, FakeRuleRepository::$rules );
+        $this->assertSame( [], FakeRuleRepository::$updated_groups, 'no group renamed or switched' );
+    }
+
+    public function test_ac8_push_of_120_proceeds_as_today(): void {
+        $this->stub( $this->json_n( 120 ) );
+        ( new ScannerAjax() )->push_to_cu();
+        $this->assertNull( $this->error );
+        $this->assertCount( 120, FakeRuleRepository::$rules );
     }
 }

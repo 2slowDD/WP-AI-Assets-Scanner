@@ -19,6 +19,9 @@ use DrSpeedAIAS\Scanner\SyncRun;
 use DrSpeedAIAS\Scanner\SyncRunLock;
 
 class ScannerAjax {
+    /** 1.9.14 — Push refuses a scan with more rules than this (spec 2026-12-01 §4.4, D2); Sync batches instead. */
+    public const PUSH_MAX_RULES = 120;
+
     public function register(): void {
         $actions = [
             'drspeed_aias_detect_plugins',
@@ -1933,18 +1936,28 @@ class ScannerAjax {
         if ( ! $json ) { wp_send_json_error( 'Scan data not found' ); return; }
         $pusher = new RulePusher();
         if ( ! $pusher->can_push() ) { wp_send_json_error( 'Code Unloader not active' ); return; }
-        // Skip the overwrite confirm when CU has no active rules to overwrite (server-authoritative).
-        $confirmed = ! empty( $_POST['confirmed'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
-        if ( ! $confirmed && $pusher->has_active_cu_rules() ) {
-            wp_send_json_success( [ 'needs_confirm' => true ] );
-            return;
-        }
         try {
             // FU-AAS-SYNC-SCOPE-LAST-SCAN (spec §3.3 wire site 2). The empty guard below is load-bearing:
             // an empty list into RulePusher::push would snapshot -> bump (disable every scanner group) ->
             // two empty fresh groups -> commit, retiring every scanner rule on the site (AC-4(c)).
             $decoded = $this->filter_scanned_rules( $this->filter_internal_rules( json_decode( $json, true ) ) );
             if ( empty( $decoded['rules'] ) ) { wp_send_json_error( 'No internal rules to push' ); return; }
+            // 1.9.14 Push size guard (spec 2026-12-01 §4.4, D2): a large Push times out partway, so it is
+            // refused BEFORE the confirm dialog and before any CU write. Structured data only for the new
+            // scanner.js (client=2); an old cached script shows the plain string.
+            $count = count( $decoded['rules'] );
+            if ( $count > self::PUSH_MAX_RULES ) {
+                $msg = sprintf( 'This scan has %s rules — too many to Push in one go. Use Sync instead; it adds them in batches.', number_format_i18n( $count ) );
+                $new = '2' === sanitize_key( wp_unslash( $_POST['client'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+                wp_send_json_error( $new ? [ 'code' => 'too_many_rules', 'message' => $msg ] : $msg );
+                return;
+            }
+            // Skip the overwrite confirm when CU has no active rules to overwrite (server-authoritative).
+            $confirmed = ! empty( $_POST['confirmed'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+            if ( ! $confirmed && $pusher->has_active_cu_rules() ) {
+                wp_send_json_success( [ 'needs_confirm' => true ] );
+                return;
+            }
             $summary = $pusher->push( $decoded );
             if ( empty( $summary['error_count'] ) ) {
                 ( new LastPushSyncUndo() )->store_from_summary( 'push', $job_id, $summary );
