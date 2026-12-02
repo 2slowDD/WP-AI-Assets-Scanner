@@ -60,7 +60,9 @@ function assertIdle(t, label) {
   assert.strictEqual(t.line.children.length, 0, label + ': no spinner left behind');
 }
 
-const SYNC_OK = { appended_safe: 1, appended_aggressive: 2, already_present: 0, error_count: 0, error_message: '', created_rule_ids: [1, 2, 3], undo_state: { available: false } };
+// 1.9.14 — the Sync answer is one batched reply (spec 2026-12-01 Rev 4 §4.1); this one finishes the run
+// in a single batch with the same counts the 1.9.13 summary carried.
+const SYNC_OK = { total: 3, next_offset: 3, done: true, run: { appended_safe: 1, appended_aggressive: 2, already_present: 0, failed: 0, first_error: '' }, undo_state: { available: false } };
 const PUSH_OK = { safe_count: 3, aggressive_count: 4, error_count: 0, error_message: '', created_rule_ids: [4, 5], undo_state: { available: false } };
 
 const tests = [];
@@ -86,7 +88,13 @@ test('Sync server error: the line empties and both buttons are back', async () =
   t.sync.click();
   await flush();
   assertBusy(t, SYNC_BUSY, 'sync in flight');
-  t.held[0].respond({ success: false, data: 'Code Unloader not active' });
+  // 1.9.14: client=2 gets { code, message }; a refused batch is retried once at the same offset.
+  const refused = { success: false, data: { code: 'error', message: 'Code Unloader not active' } };
+  t.held[0].respond(refused);
+  await flush();
+  assert.strictEqual(t.held.length, 2, 'one retry');
+  assertBusy(t, SYNC_BUSY, 'retry in flight');
+  t.held[1].respond(refused);
   await flush();
   assertIdle(t, 'sync error');
   assert.strictEqual(t.sync.disabled, false, 'Sync is re-enabled (unchanged)');
@@ -100,6 +108,10 @@ test('Sync network failure: the line empties and both buttons are back', async (
   await flush();
   assertBusy(t, SYNC_BUSY, 'sync in flight');
   t.held[0].fail();
+  await flush();
+  assert.strictEqual(t.held.length, 2, 'one retry (1.9.14)');
+  assertBusy(t, SYNC_BUSY, 'retry in flight');
+  t.held[1].fail();
   await flush();
   assertIdle(t, 'sync network failure');
   assert.strictEqual(t.sync.disabled, false, 'Sync is re-enabled (unchanged)');

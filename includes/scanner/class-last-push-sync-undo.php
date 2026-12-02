@@ -17,11 +17,13 @@ class LastPushSyncUndo {
             // A Push keeps clearing: it retires the previous scanner groups, so an older
             // record would point into groups that are no longer live.
             if ( 'sync' !== $operation ) {
+                SyncRun::close_open();
                 delete_option( self::OPTION );
             }
             return;
         }
 
+        SyncRun::close_open();
         update_option(
             self::OPTION,
             array(
@@ -36,6 +38,31 @@ class LastPushSyncUndo {
                     'safe'            => isset( $summary['safe_count'] ) ? absint( $summary['safe_count'] ) : absint( $summary['appended_safe'] ?? 0 ),
                     'aggressive'      => isset( $summary['aggressive_count'] ) ? absint( $summary['aggressive_count'] ) : absint( $summary['appended_aggressive'] ?? 0 ),
                     'already_present' => absint( $summary['already_present'] ?? 0 ),
+                ),
+            ),
+            false
+        );
+    }
+
+    /**
+     * 1.9.14 — the batched Sync's own Undo write (spec Rev 4 §4.2 step 4). Never closes the
+     * run (r3 L3): store_from_summary() closes any open run, so the run must not go through it.
+     */
+    public function write_run( array $run ): void {
+        update_option(
+            self::OPTION,
+            array(
+                'version'           => 1,
+                'operation'         => 'sync',
+                'job_id'            => sanitize_text_field( (string) ( $run['job_id'] ?? '' ) ),
+                'created_at'        => (string) ( $run['started_at'] ?? gmdate( 'c' ) ),
+                'rule_ids'          => $this->positive_ints( $run['rule_ids'] ?? array() ),
+                'group_ids'         => $this->positive_ints( $run['group_ids'] ?? array() ),
+                'created_group_ids' => $this->positive_ints( $run['created_group_ids'] ?? array() ),
+                'counts'            => array(
+                    'safe'            => absint( $run['counts']['appended_safe'] ?? 0 ),
+                    'aggressive'      => absint( $run['counts']['appended_aggressive'] ?? 0 ),
+                    'already_present' => absint( $run['counts']['already_present'] ?? 0 ),
                 ),
             ),
             false
@@ -60,6 +87,12 @@ class LastPushSyncUndo {
     }
 
     public function undo( string $repo ): array|\WP_Error {
+        // 1.9.14 — close an open batched Sync run FIRST, before the record is read: a batch still
+        // running re-checks the run before each write (R6) and stops, so no rule is added into a
+        // record this Undo has already read and is about to delete (at most the one rule being
+        // inserted at that moment, the window AC-4 accepts). Closing it last let a running Sync
+        // keep adding rules that ended up in no record.
+        SyncRun::close_open();
         $manifest = $this->manifest();
 
         if ( null === $manifest ) {
@@ -95,6 +128,7 @@ class LastPushSyncUndo {
         }
 
         delete_option( self::OPTION );
+        SyncRun::close_open(); // A run started while this Undo ran stops here too.
 
         return array(
             'deleted_rule_count'   => $deleted,

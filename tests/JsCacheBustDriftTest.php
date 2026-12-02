@@ -148,6 +148,10 @@ final class JsCacheBustDriftTest extends TestCase {
 		// status text takes its row background. Re-pinned in place 2026-12-01 before 1.9.13 shipped (never
 		// served): Undo survives a no-op Sync; Sync / Push / Undo say "may still have gone through" on a lost reply.
 		'1.9.13' => '206d795b0132d0e2a1267f2c5725c9a996bd796d4d6f3074f136733bd6742b91',
+		// 1.9.14 — batched Sync (progress, resumable after an interruption, one Undo for the whole Sync);
+		// Push refuses scans over 120 rules and points to Sync; Undo disabled while a Sync / Push runs
+		// (re-pinned in place after the final review, unreleased).
+		'1.9.14' => 'a0d3ec803789626b694fa03e71f3d01df7822aa84a2df64ccaa870424baf62db',
 	);
 
 	/**
@@ -222,6 +226,10 @@ final class JsCacheBustDriftTest extends TestCase {
 		// 1.0.11.22 — renderBrokenBanner writes #cu-broken-banner-area; renderPartialBanner empties it;
 		// post() keeps the HTTP status + reply text of a non-JSON reply, cuNoReplyNotice() (re-pinned in place, unreleased).
 		'1.0.11.22' => 'a2b5a4c4c2a62e673e4bce074ebe338818aa25f2c48a9d9aa14c1d8e2bcc8467',
+		// 1.0.11.23 — cuRunSync batched loop (per-batch progress, resume, stale-lock guard); Push size refusal
+		// shown from { code, message }; rule counts use the site's number format; Undo held while Sync / Push
+		// runs, non-advancing reply = transport failure, loop throw caught (re-pinned in place, unreleased).
+		'1.0.11.23' => '86b917748f6daa8b21b8813dd7f1375857f7e153e9ee1c971b1e3407003d0208',
 	);
 
 	private function root(): string {

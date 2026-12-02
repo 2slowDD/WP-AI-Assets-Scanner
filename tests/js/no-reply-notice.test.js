@@ -90,7 +90,8 @@ async function run() {
   });
 
   await arm('a valid JSON reply still goes through post() as before', async () => {
-    const h = setup({ status: 200, text: '{"success":true,"data":{"appended_safe":0,"appended_aggressive":2,"already_present":1,"error_count":0}}' });
+    // 1.9.14 — one finished batch (spec 2026-12-01 Rev 4 §4.1) carrying the same counts.
+    const h = setup({ status: 200, text: '{"success":true,"data":{"total":3,"next_offset":3,"done":true,"run":{"appended_safe":0,"appended_aggressive":2,"already_present":1,"failed":0,"first_error":""}}}' });
     h.els['cu-btn-sync'].click();
     await flush();
     assert.ok(h.els['cu-push-result'].innerHTML.includes('appended 0 safe + 2 aggressive rules (1 already present)'), h.els['cu-push-result'].innerHTML);

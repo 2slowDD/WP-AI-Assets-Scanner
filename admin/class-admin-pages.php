@@ -33,11 +33,18 @@ class AdminPages {
         );
     }
 
-    public function enqueue_assets( string $hook ): void {
+    /** admin_enqueue_scripts callback — `mixed`: another plugin can fire the hook with null (wp-compliance Rule 29). */
+    public function enqueue_assets( mixed $hook ): void {
+        $hook  = is_string( $hook ) ? $hook : '';
         $pages = [ 'toplevel_page_drspeed-aias', 'dr-speed-ai-assets-scanner_page_drspeed-aias-settings', 'dr-speed-ai-assets-scanner_page_drspeed-aias-history' ];
         if ( ! in_array( $hook, $pages, true ) ) return;
         wp_enqueue_style( 'drspeed-aias-admin', DRSPEED_AIAS_URL . 'admin/css/dr-speed-ai-assets-scanner-admin.css', [], DRSPEED_AIAS_ASSET_VERSION );
         if ( $hook === 'toplevel_page_drspeed-aias' ) {
+            // 1.9.14 (R12/R13): scanner.js groups Sync counts with the SITE locale's separator, the same one
+            // number_format_i18n() gives Push's refusal. WP_Locale stores a space as the entity '&nbsp;',
+            // so it is decoded to the plain character (U+00A0) the script writes as text.
+            global $wp_locale;
+            $thousands_sep = isset( $wp_locale->number_format['thousands_sep'] ) ? (string) $wp_locale->number_format['thousands_sep'] : ',';
             wp_enqueue_script( 'drspeed-aias-scanner', DRSPEED_AIAS_URL . 'admin/js/scanner.js', [], DRSPEED_AIAS_ASSET_VERSION, true );
             wp_localize_script( 'drspeed-aias-scanner', 'drspeedAias', [
                 'ajaxUrl'          => admin_url( 'admin-ajax.php' ),
@@ -46,6 +53,7 @@ class AdminPages {
                 'settingsUrl'      => admin_url( 'admin.php?page=drspeed-aias-settings' ),
                 'outbox'           => \DrSpeedAIAS\Scanner\Outbox::outbox_state_for_user( get_current_user_id() ),
                 'lastPushSyncUndo' => ( new LastPushSyncUndo() )->state_for_ui(),
+                'thousandsSep'     => html_entity_decode( $thousands_sep, ENT_QUOTES, 'UTF-8' ),
             ] );
             // Subsystem D-4: nonce for AJAX banner-dismiss endpoint.
             wp_localize_script( 'drspeed-aias-scanner', 'drspeedAiasBannerL10n', [

@@ -4,6 +4,16 @@ All notable changes to AI Assets Scanner are documented here.
 
 ---
 
+## 1.9.14 — 2026-12-02
+
+### Added
+- Sync works for scans of any size — it adds rules in batches, shows its progress, can be continued after an interruption, and Undo covers the whole Sync.
+
+### Changed
+- Push refuses scans with more than 120 rules and points to Sync.
+
+---
+
 ## 1.9.13 — 2026-12-01
 
 ### Changed

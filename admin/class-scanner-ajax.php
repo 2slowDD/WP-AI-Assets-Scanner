@@ -15,8 +15,13 @@ use DrSpeedAIAS\Scanner\CuJsonBuilder;
 use DrSpeedAIAS\Scanner\EventEmitter;
 use DrSpeedAIAS\Scanner\LastPushSyncUndo;
 use DrSpeedAIAS\Scanner\RulePusher;
+use DrSpeedAIAS\Scanner\SyncRun;
+use DrSpeedAIAS\Scanner\SyncRunLock;
 
 class ScannerAjax {
+    /** 1.9.14 — Push refuses a scan with more rules than this (spec 2026-12-01 §4.4, D2); Sync batches instead. */
+    public const PUSH_MAX_RULES = 120;
+
     public function register(): void {
         $actions = [
             'drspeed_aias_detect_plugins',
@@ -1931,18 +1936,31 @@ class ScannerAjax {
         if ( ! $json ) { wp_send_json_error( 'Scan data not found' ); return; }
         $pusher = new RulePusher();
         if ( ! $pusher->can_push() ) { wp_send_json_error( 'Code Unloader not active' ); return; }
-        // Skip the overwrite confirm when CU has no active rules to overwrite (server-authoritative).
-        $confirmed = ! empty( $_POST['confirmed'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
-        if ( ! $confirmed && $pusher->has_active_cu_rules() ) {
-            wp_send_json_success( [ 'needs_confirm' => true ] );
-            return;
-        }
         try {
             // FU-AAS-SYNC-SCOPE-LAST-SCAN (spec §3.3 wire site 2). The empty guard below is load-bearing:
             // an empty list into RulePusher::push would snapshot -> bump (disable every scanner group) ->
             // two empty fresh groups -> commit, retiring every scanner rule on the site (AC-4(c)).
             $decoded = $this->filter_scanned_rules( $this->filter_internal_rules( json_decode( $json, true ) ) );
             if ( empty( $decoded['rules'] ) ) { wp_send_json_error( 'No internal rules to push' ); return; }
+            // 1.9.14 Push size guard (spec 2026-12-01 §4.4, D2): a large Push times out partway, so it is
+            // refused BEFORE the confirm dialog and before any CU write. Structured data only for the new
+            // scanner.js (client=2); an old cached script shows the plain string.
+            $count = count( $decoded['rules'] );
+            if ( $count > self::PUSH_MAX_RULES ) {
+                // R13: WP_Locale stores a space thousands separator as the entity '&nbsp;'; the message is plain
+                // text (scanner.js escapes it), so decode it to the character (U+00A0) here.
+                $num = html_entity_decode( number_format_i18n( $count ), ENT_QUOTES, 'UTF-8' );
+                $msg = sprintf( 'This scan has %s rules — too many to Push in one go. Use Sync instead; it adds them in batches.', $num );
+                $new = '2' === sanitize_key( wp_unslash( $_POST['client'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+                wp_send_json_error( $new ? [ 'code' => 'too_many_rules', 'message' => $msg ] : $msg );
+                return;
+            }
+            // Skip the overwrite confirm when CU has no active rules to overwrite (server-authoritative).
+            $confirmed = ! empty( $_POST['confirmed'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+            if ( ! $confirmed && $pusher->has_active_cu_rules() ) {
+                wp_send_json_success( [ 'needs_confirm' => true ] );
+                return;
+            }
             $summary = $pusher->push( $decoded );
             if ( empty( $summary['error_count'] ) ) {
                 ( new LastPushSyncUndo() )->store_from_summary( 'push', $job_id, $summary );
@@ -1957,6 +1975,12 @@ class ScannerAjax {
 
     public function sync_to_cu(): void {
         $this->check();
+        // 1.9.14 batched Sync (spec 2026-12-01 Rev 4 §4.1): batch=1 runs one time-budgeted batch;
+        // a request without it is the 1.9.13 single-request path below, unchanged.
+        if ( isset( $_POST['batch'] ) && '1' === sanitize_key( wp_unslash( $_POST['batch'] ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+            $this->sync_batched();
+            return;
+        }
         $job_id = sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
         $json   = ( new ScanHistory() )->get_json( $job_id );
         if ( ! $json ) { wp_send_json_error( 'Scan data not found' ); return; }
@@ -1977,6 +2001,62 @@ class ScannerAjax {
         } catch ( \Throwable $e ) {
             error_log( '[AI Assets Scanner] sync_to_cu: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
             wp_send_json_error( 'Sync failed. Check server error logs.' );
+        }
+    }
+
+    /**
+     * 1.9.14 — one batch of a batched Sync (spec 2026-12-01 Rev 4 §4.2). Lock first (a busy
+     * answer reads no scan data), then the unchanged prelude, then the run record and one
+     * time-budgeted batch. The lock is released before every reply (wp_send_json_* ends the
+     * request) and by a shutdown function on a fatal. A run closed elsewhere (Push / legacy
+     * Sync / Undo in another request) answers run_closed and is never completed here (R6/R8).
+     */
+    private function sync_batched(): void {
+        // REQUEST_TIME_FLOAT is set by PHP at request start, not by the request: the batch budget counts from there (D3).
+        $started = isset( $_SERVER['REQUEST_TIME_FLOAT'] ) ? (float) $_SERVER['REQUEST_TIME_FLOAT'] : microtime( true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- PHP-set numeric server timestamp, not request data; cast to float.
+        $lock    = new SyncRunLock();
+        $token   = $lock->take();
+        if ( null === $token ) {
+            wp_send_json_error( [ 'code' => 'busy', 'message' => 'Another Sync step is still running.' ] );
+            return;
+        }
+        register_shutdown_function( [ $lock, 'release' ], $token );
+        $reply = static function ( bool $ok, array $data ) use ( $lock, $token ): void {
+            $lock->release( $token );
+            $ok ? wp_send_json_success( $data ) : wp_send_json_error( $data );
+        };
+        $run_closed = [ 'code' => 'run_closed', 'message' => 'This Sync was closed by an Undo or Push.' ];
+
+        $job_id = sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+        $offset = absint( wp_unslash( $_POST['offset'] ?? 0 ) );            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+        $json   = ( new ScanHistory() )->get_json( $job_id );
+        if ( ! $json ) { $reply( false, [ 'code' => 'error', 'message' => 'Scan data not found' ] ); return; }
+        $pusher = new RulePusher();
+        if ( ! $pusher->can_push() ) { $reply( false, [ 'code' => 'error', 'message' => 'Code Unloader not active' ] ); return; }
+        try {
+            $decoded = $this->filter_scanned_rules( $this->filter_internal_rules( json_decode( $json, true ) ) );
+            if ( empty( $decoded['rules'] ) ) { $reply( false, [ 'code' => 'error', 'message' => 'No internal rules to sync' ] ); return; }
+            $decoded['rules'] = array_values( $decoded['rules'] );
+            $total            = count( $decoded['rules'] );
+            $offset           = min( $offset, $total );
+            [ $status, $run ] = SyncRun::resolve( $job_id, md5( (string) wp_json_encode( $decoded['rules'] ) ), $offset );
+            if ( null === $run ) {
+                $reply( false, 'run_closed' === $status ? $run_closed : [ 'code' => $status, 'message' => 'The scan\'s rules changed; starting again.' ] );
+                return;
+            }
+            if ( $run->closed() ) { $reply( false, $run_closed ); return; }
+            // R9: a joined run always starts at its mark. The client offset decides start / join /
+            // rules_changed / run_closed in resolve() but never moves the start, so a stale or
+            // forged offset cannot skip rules (for an honest client next_offset == mark anyway).
+            $step = $pusher->sync_batch( $decoded, $run->mark(), $started + RulePusher::BATCH_BUDGET_S, $run );
+            if ( isset( $step['error'] ) ) { $reply( false, [ 'code' => 'error', 'message' => $step['error'] ] ); return; }
+            if ( $run->closed() ) { $reply( false, $run_closed ); return; }
+            $done = $step['next_offset'] >= $total;
+            if ( $done ) { $run->complete(); }
+            $reply( true, [ 'total' => $total, 'next_offset' => $step['next_offset'], 'done' => $done, 'run' => $run->totals(), 'undo_state' => ( new LastPushSyncUndo() )->state_for_ui() ] );
+        } catch ( \Throwable $e ) {
+            error_log( '[AI Assets Scanner] sync_batched: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
+            $reply( false, [ 'code' => 'error', 'message' => 'Sync failed. Check server error logs.' ] );
         }
     }
 
