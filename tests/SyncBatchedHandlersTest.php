@@ -331,6 +331,24 @@ class SyncBatchedHandlersTest extends TestCase {
         $this->assertNull( $this->db->row, 'lock released' );
     }
 
+    // -------------------------------------------------------------- AC-2 / I1: the time budget through the real handler
+    /**
+     * The handler counts the budget from REQUEST_TIME_FLOAT (D3). With the request 9 s old and the shipped
+     * BATCH_BUDGET_S, the deadline has passed before the first rule: the batch processes exactly the
+     * one rule it must (never 0), far below the 50-rule cap.
+     */
+    public function test_i1_the_budget_counts_from_the_request_start_and_cuts_after_one_rule(): void {
+        $this->assertLessThan( 9.0, \DrSpeedAIAS\Scanner\RulePusher::BATCH_BUDGET_S, 'the fixture assumes the shipped budget is under 9 s' );
+        $this->stub( $this->json_n( 60 ) );
+        $_SERVER['REQUEST_TIME_FLOAT'] = microtime( true ) - 9.0;
+        $this->batch( 0 );
+        $this->assertNull( $this->error );
+        $this->assertSame( 1, $this->captured['next_offset'], 'cut on the budget after the at-least-1 floor' );
+        $this->assertFalse( $this->captured['done'] );
+        $this->assertCount( 1, FakeRuleRepository::$rules );
+        $this->assertSame( 1, $this->options[ SyncRun::OPTION ]['mark'] );
+    }
+
     // -------------------------------------------------------------- R6 / R8
     /** A Push / legacy Sync / Undo in another request closes the run while this batch runs. */
     public function test_run_closed_during_the_batch_answers_run_closed_and_stays_closed(): void {
