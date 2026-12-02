@@ -1947,7 +1947,10 @@ class ScannerAjax {
             // scanner.js (client=2); an old cached script shows the plain string.
             $count = count( $decoded['rules'] );
             if ( $count > self::PUSH_MAX_RULES ) {
-                $msg = sprintf( 'This scan has %s rules — too many to Push in one go. Use Sync instead; it adds them in batches.', number_format_i18n( $count ) );
+                // R13: WP_Locale stores a space thousands separator as the entity '&nbsp;'; the message is plain
+                // text (scanner.js escapes it), so decode it to the character (U+00A0) here.
+                $num = html_entity_decode( number_format_i18n( $count ), ENT_QUOTES, 'UTF-8' );
+                $msg = sprintf( 'This scan has %s rules — too many to Push in one go. Use Sync instead; it adds them in batches.', $num );
                 $new = '2' === sanitize_key( wp_unslash( $_POST['client'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
                 wp_send_json_error( $new ? [ 'code' => 'too_many_rules', 'message' => $msg ] : $msg );
                 return;

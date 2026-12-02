@@ -57,6 +57,8 @@ class SyncBatchedHandlersTest extends TestCase {
     private $error = null;
     private FakeLockDb $db;
     private ?int $close_on_run_read = null;
+    /** @var callable|null number_format_i18n() override for one arm (R13); null = the plain number_format. */
+    private $number_format = null;
 
     public function setUp(): void {
         parent::setUp();
@@ -67,6 +69,7 @@ class SyncBatchedHandlersTest extends TestCase {
         $this->options  = [];
         $this->captured = null;
         $this->error    = null;
+        $this->number_format = null;
         // The handler's catch writes to error_log(); keep it off the child process's stderr.
         ini_set( 'error_log', (string) tempnam( sys_get_temp_dir(), 'aas-sync-batched' ) );
     }
@@ -102,7 +105,7 @@ class SyncBatchedHandlersTest extends TestCase {
         WP_Mock::userFunction( 'wp_send_json_success' )->andReturnUsing( function ( $data ) { $this->captured = $data; } );
         WP_Mock::userFunction( 'wp_send_json_error' )->andReturnUsing( function ( $data ) { $this->error = $data; } );
         WP_Mock::userFunction( 'wp_json_encode' )->andReturnUsing( fn( $v ) => json_encode( $v ) );
-        WP_Mock::userFunction( 'number_format_i18n' )->andReturnUsing( fn( $n ) => number_format( (float) $n ) );
+        WP_Mock::userFunction( 'number_format_i18n' )->andReturnUsing( fn( $n ) => $this->number_format ? ( $this->number_format )( $n ) : number_format( (float) $n ) );
         WP_Mock::userFunction( 'sanitize_key' )->andReturnUsing( fn( $v ) => strtolower( preg_replace( '/[^a-z0-9_\-]/i', '', (string) $v ) ) );
         $GLOBALS['wpdb'] = $this->db = new FakeLockDb();
         $_SERVER['REQUEST_TIME_FLOAT'] = microtime( true );
@@ -363,6 +366,25 @@ class SyncBatchedHandlersTest extends TestCase {
         $this->assertSame( 'This scan has 121 rules — too many to Push in one go. Use Sync instead; it adds them in batches.', $this->error );
         $this->assertCount( 0, FakeRuleRepository::$rules );
         $this->assertSame( [], FakeRuleRepository::$updated_groups, 'no group renamed or switched' );
+    }
+
+    /**
+     * R13: WP_Locale stores a space thousands separator as the entity '&nbsp;', so number_format_i18n()
+     * returns '1&nbsp;121' for 1 121 on such sites. The refusal is plain text (scanner.js escapes it), so it must
+     * carry the character U+00A0, never the entity text — for the new client and the old one.
+     */
+    public function test_ac8_refusal_count_with_an_nbsp_locale_is_plain_text(): void {
+        $this->stub( $this->json_n( 1121 ) );
+        $this->number_format = fn( $n ) => number_format( (float) $n, 0, '', '&nbsp;' );
+        $_POST['client'] = '2';
+        ( new ScannerAjax() )->push_to_cu();
+        $this->assertSame( "This scan has 1\u{00A0}121 rules — too many to Push in one go. Use Sync instead; it adds them in batches.", $this->error['message'] );
+        $this->assertStringNotContainsString( '&', $this->error['message'] );
+
+        $this->error = null;
+        unset( $_POST['client'] );
+        ( new ScannerAjax() )->push_to_cu();
+        $this->assertSame( "This scan has 1\u{00A0}121 rules — too many to Push in one go. Use Sync instead; it adds them in batches.", $this->error, 'the old client gets the same plain text' );
     }
 
     public function test_ac8_push_of_120_proceeds_as_today(): void {

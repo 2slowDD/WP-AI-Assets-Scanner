@@ -21,15 +21,19 @@ const D1 = (done, total) => `Synced ${done} of ${total} rules. The rest didn't g
 // D1 as it reaches the page: esc() writes the apostrophe as &#39;.
 const D1H = (done, total) => D1(done, total).replace("'", '&#39;');
 const STOP = (done, total) => '<div class="notice notice-error"><p>' + D1H(done, total) + '</p></div>';
-// cuNum() formats with the browser locale (toLocaleString); format the expected numbers the same
-// way so the assertions hold on any test machine (this one groups 1.800, en-US 1,800).
-const N = (n) => Number(n).toLocaleString();
+// R12/R13: counts are grouped with the SITE separator the page localizes (drspeedAias.thousandsSep),
+// never the browser locale. The harness page localizes '.' unless an arm says otherwise, and every
+// expectation below is a literal string. A browser locale can match one separator by chance (a
+// machine whose locale groups with '.'), but none groups with both '.' and U+00A0, so a cuNum() that
+// follows the browser locale fails the D7 arm or the NBSP arm on any machine.
+const SITE = { ajaxUrl: '', nonce: 'n', siteUrl: 's', outbox: { state: 'none' } };
 const SYNC_BUSY = 'Syncing with Code Unloader… This can take a while for large rule sets.';
 
 function setup(replies, opts = {}) {
   const reqs = [];
   const pushReqs = [];
   const h = createHarness({
+    drspeedAias: 'sep' in opts ? (opts.sep === undefined ? SITE : Object.assign({}, SITE, { thousandsSep: opts.sep })) : Object.assign({}, SITE, { thousandsSep: '.' }),
     fetch: (url, opt) => {
       const body = opt && opt.body;
       const action = body && typeof body.get === 'function' ? body.get('action') : '?';
@@ -188,19 +192,35 @@ test('D7: refused rules never stop the loop; the end line counts them (singular 
   t.h.els['cu-btn-sync'].click();
   await flush();
   assert.strictEqual(t.reqs.length, 2, 'a refused rule in batch 1 does not stop the loop');
-  assert.ok(t.result().includes(`Synced ${N(1799)} of ${N(1800)} rules. 1 rule could not be added: Data too long for column.`), t.result());
+  assert.ok(t.result().includes('Synced 1.799 of 1.800 rules. 1 rule could not be added: Data too long for column.'), t.result());
   assert.ok(t.result().includes('notice-error'), t.result());
 
   t = setup([ok(1800, 1800, { appended_aggressive: 1798, failed: 2, first_error: 'Data too long for column' })]);
   t.h.els['cu-btn-sync'].click();
   await flush();
-  assert.ok(t.result().includes(`Synced ${N(1798)} of ${N(1800)} rules. 2 rules could not be added: Data too long for column.`), t.result());
+  assert.ok(t.result().includes('Synced 1.798 of 1.800 rules. 2 rules could not be added: Data too long for column.'), t.result());
 
   t = setup([ok(5, 5, { appended_aggressive: 4, failed: 1, first_error: '<b>x</b>' })]);
   t.h.els['cu-btn-sync'].click();
   await flush();
   assert.ok(t.result().includes('could not be added: &lt;b&gt;x&lt;/b&gt;.'), t.result());
   assert.ok(!t.result().includes('<b>x'), 'no markup from first_error');
+});
+
+test('R13: a NBSP site separator reaches the page as the character U+00A0, never the text &nbsp;', async () => {
+  const t = setup([ok(1800, 900, { appended_aggressive: 900 }), 'fail', 'fail'], { sep: '\u00a0' });
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.strictEqual(t.reqs[1].line, 'Syncing with Code Unloader… 900 of 1\u00a0800 rules', 'busy line grouped with U+00A0');
+  assert.strictEqual(t.result(), STOP(900, '1\u00a0800'), t.result());
+  assert.ok(!t.result().includes('&nbsp;') && !t.result().includes('&amp;nbsp;'), 'no entity text');
+});
+
+test('no thousandsSep localized (an older cached page object): grouped with ","', async () => {
+  const t = setup([ok(1800, 1800, { appended_aggressive: 1799, failed: 1, first_error: 'e' })], { sep: undefined });
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.ok(t.result().includes('Synced 1,799 of 1,800 rules.'), t.result());
 });
 
 test('first batch never answers: the existing no-reply notice, never "of 0 rules" (Review Focus 1)', async () => {

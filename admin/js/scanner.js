@@ -4521,7 +4521,15 @@
     // ("Error: …") or, with no message, the 1.9.13 no-reply notice.
     const CU_SYNC_ABORT_MS = 60000, CU_SYNC_BUSY_MS = 5000, CU_SYNC_BUSY_MAX = 24;
     function cuSleep( ms ) { return new Promise( function ( r ) { setTimeout( r, ms ); } ); }
-    function cuNum( n ) { return Number( n || 0 ).toLocaleString(); }
+    // R12/R13 — group like PHP number_format( $n, 0, '', $sep ) with the SITE locale's separator
+    // (drspeedAias.thousandsSep, already decoded from '&nbsp;'), the one number_format_i18n() gives
+    // Push's refusal; not the browser locale. Counts are whole numbers. A function replacer keeps a
+    // separator containing '$' literal.
+    function cuNum( n ) {
+        const sep = typeof drspeedAias === 'object' && drspeedAias && typeof drspeedAias.thousandsSep === 'string' ? drspeedAias.thousandsSep : ',';
+        const v   = Number( n ) || 0;
+        return ( v < 0 ? '-' : '' ) + String( Math.round( Math.abs( v ) ) ).replace( /\B(?=(\d{3})+(?!\d))/g, function () { return sep; } );
+    }
     function cuPostSyncBatch( jobId, offset ) {
         const ctrl  = new AbortController();
         const timer = setTimeout( function () { ctrl.abort(); }, CU_SYNC_ABORT_MS );
