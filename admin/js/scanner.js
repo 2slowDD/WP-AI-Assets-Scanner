@@ -4446,20 +4446,27 @@
         clickedBtn.disabled = true;
         if ( other ) { other.disabled = true; }
         const line = document.getElementById( 'cu-sync-push-busy' );
+        let text = null;
         if ( line ) {
             const spin = document.createElement( 'span' );
             spin.className = 'cu-sync-push-busy-spinner';
             spin.setAttribute( 'aria-hidden', 'true' );
-            const text = document.createElement( 'span' );
+            text = document.createElement( 'span' );
             text.textContent = message;
             line.appendChild( spin );
             line.appendChild( text );
         }
-        return function release() {
+        const release = function release() {
             if ( epoch !== step4RenderEpoch ) { return; }
             if ( line ) { line.textContent = ''; }
             if ( other ) { other.disabled = otherWasDisabled; }
         };
+        // 1.9.14 — batched Sync rewrites the busy text per batch; a stale lock (re-render) writes nothing.
+        release.update = function ( msg ) {
+            if ( epoch !== step4RenderEpoch ) { return; }
+            if ( text ) { text.textContent = msg; }
+        };
+        return release;
     }
 
     document.getElementById('cu-btn-push').addEventListener('click', function () {
@@ -4471,7 +4478,7 @@
     // has active rules to overwrite; an empty CU pushes immediately (no dialog).
     function cuDoPush( btn, confirmed ) {
         const release = lockSyncPush( btn, 'Pushing to Code Unloader… This can take a while for large rule sets.' );
-        post('drspeed_aias_push_to_cu', { job_id: scanJobId, confirmed: confirmed ? 1 : 0 }).finally( release ).then(res => {
+        post('drspeed_aias_push_to_cu', { job_id: scanJobId, confirmed: confirmed ? 1 : 0, client: 2 }).finally( release ).then(res => {
             const el = document.getElementById('cu-push-result');
             if (res.success && res.data && res.data.needs_confirm) {
                 if (window.confirm('This will save and overwrite your existing Code Unloader rules. Continue?')) {
@@ -4489,7 +4496,12 @@
                 activateUndoFromResponse(res.data);
                 cuNotifyRulesChanged();
             } else {
-                el.innerHTML = `<div class="notice notice-error"><p>Error: ${esc(res.data)}</p></div>`;
+                // 1.9.14 (spec §4.4): client=2 gets the size refusal as { code, message }; show the message
+                // alone. Every other Push error is still a plain string, rendered as before.
+                const d = res.data;
+                el.innerHTML = d && typeof d === 'object' && d.code === 'too_many_rules'
+                    ? `<div class="notice notice-error"><p>${esc(d.message)}</p></div>`
+                    : `<div class="notice notice-error"><p>Error: ${esc(d)}</p></div>`;
                 btn.disabled = false;
             }
         }).catch(err => {
@@ -4499,38 +4511,80 @@
         });
     }
 
-    document.getElementById('cu-btn-sync').addEventListener('click', function () {
-        const btn = this;
+    document.getElementById('cu-btn-sync').addEventListener('click', function () { cuRunSync( this ); });
+
+    // 1.9.14 — batched Sync (spec 2026-12-01 Rev 4 §4.3). The server cuts each batch on a time budget;
+    // a transport failure is retried once at the same offset, then the run stops (D1); busy waits 5 s
+    // (at most 24 times) without using the retry; rules_changed restarts once at 0 (a second one stops
+    // at once); run_closed stops at once. Every D1 stop quotes the LAST GOOD reply's
+    // {next_offset} of {total}; with no good reply yet it shows the server's message as today
+    // ("Error: …") or, with no message, the 1.9.13 no-reply notice.
+    const CU_SYNC_ABORT_MS = 60000, CU_SYNC_BUSY_MS = 5000, CU_SYNC_BUSY_MAX = 24;
+    function cuSleep( ms ) { return new Promise( function ( r ) { setTimeout( r, ms ); } ); }
+    function cuNum( n ) { return Number( n || 0 ).toLocaleString(); }
+    function cuPostSyncBatch( jobId, offset ) {
+        const ctrl  = new AbortController();
+        const timer = setTimeout( function () { ctrl.abort(); }, CU_SYNC_ABORT_MS );
+        return post( 'drspeed_aias_sync_to_cu', { job_id: jobId, batch: 1, offset: offset, client: 2 }, { signal: ctrl.signal } )
+            .finally( function () { clearTimeout( timer ); } );
+    }
+    function cuSyncStopNotice( good, message, err ) {
+        if ( ! good ) {
+            return message
+                ? '<div class="notice notice-error"><p>Error: ' + esc( message ) + '</p></div>'
+                : cuNoReplyNotice( 'sync', err );
+        }
+        return '<div class="notice notice-error"><p>' + esc( 'Synced ' + cuNum( good.next_offset ) + ' of ' + cuNum( good.total ) + ' rules. The rest didn\'t go through. Click Sync again to continue; rules already added are skipped.' )
+            + ( message ? '<br>' + esc( message ) : '' ) + '</p></div>';
+    }
+    function cuSyncDoneNotice( d ) {
+        const r = d.run || {}, failed = Number( r.failed ) || 0, total = Number( d.total ) || 0;
+        if ( failed > 0 ) {
+            return '<div class="notice notice-error"><p>' + esc( 'Synced ' + cuNum( total - failed ) + ' of ' + cuNum( total ) + ' rules. ' + cuNum( failed ) + ( failed === 1 ? ' rule' : ' rules' ) + ' could not be added: ' )
+                + esc( r.first_error || '' ) + '.</p></div>';
+        }
+        const nothingAppended = ( Number( r.appended_safe ) || 0 ) + ( Number( r.appended_aggressive ) || 0 ) === 0;
+        const line = nothingAppended && ( Number( r.already_present ) || 0 ) > 0
+            ? `Synced to Code Unloader — all ${esc(r.already_present)} rules are already present.`
+            : `Synced to Code Unloader — appended ${esc(r.appended_safe)} safe + ${esc(r.appended_aggressive)} aggressive rules (${esc(r.already_present)} already present).`;
+        return `<div class="notice notice-success"><p>${line}</p></div>`;
+    }
+    async function cuRunSync( btn ) {
         const release = lockSyncPush( btn, 'Syncing with Code Unloader… This can take a while for large rule sets.' );
-        post('drspeed_aias_sync_to_cu', { job_id: scanJobId }).finally( release ).then(res => {
-            const el = document.getElementById('cu-push-result');
-            if (res.success) {
-                const d = res.data;
-                const errNote = d.error_count
-                    ? ` (${esc(d.error_count)} errors — first: ${esc(d.error_message)})`
-                    : '';
-                // FU-AAS-SYNC-LINE-ALL-PRESENT (spec §3.4): "all N rules are already present" ONLY when
-                // nothing was appended, something was present AND there were no errors — sync()'s
-                // rollback branch zeroes appended_* on error while keeping already_present, so
-                // without the error_count condition a failed Sync would read as fully present.
-                const nothingAppended = ( Number( d.appended_safe ) || 0 ) + ( Number( d.appended_aggressive ) || 0 ) === 0;
-                const allPresent      = nothingAppended && ( Number( d.already_present ) || 0 ) > 0 && ! d.error_count;
-                const line = allPresent
-                    ? `Synced to Code Unloader — all ${esc(d.already_present)} rules are already present.`
-                    : `Synced to Code Unloader — appended ${esc(d.appended_safe)} safe + ${esc(d.appended_aggressive)} aggressive rules (${esc(d.already_present)} already present).${errNote}`;
-                el.innerHTML = `<div class="notice notice-success"><p>${line}</p></div>`;
-                activateUndoFromResponse(d);
-                cuNotifyRulesChanged();
-            } else {
-                el.innerHTML = `<div class="notice notice-error"><p>Error: ${esc(res.data)}</p></div>`;
+        const el      = document.getElementById( 'cu-push-result' );
+        const jobId   = scanJobId;   // a Step-4 re-render mid-run must not move later batches to another scan
+        let offset = 0, retried = false, restarted = false, busyWaits = 0, last = null, lastErr = null;
+        try {
+            for ( ;; ) {
+                let res = null;
+                try { res = await cuPostSyncBatch( jobId, offset ); } catch ( e ) { lastErr = e; }
+                const d = res && res.data && typeof res.data === 'object' ? res.data : null;
+                if ( res && res.success && d && Number( d.total ) > 0 ) {
+                    retried = false; busyWaits = 0; last = d;
+                    offset  = Number( d.next_offset ) || 0;
+                    release.update( 'Syncing with Code Unloader… ' + cuNum( offset ) + ' of ' + cuNum( d.total ) + ' rules' );
+                    if ( d.done ) { el.innerHTML = cuSyncDoneNotice( d ); break; }
+                    continue;
+                }
+                const code    = d && ! res.success ? String( d.code || '' ) : '';
+                const message = d ? String( d.message || '' ) : ( res && typeof res.data === 'string' ? res.data : '' );
+                if ( code === 'busy' && busyWaits < CU_SYNC_BUSY_MAX ) { busyWaits++; await cuSleep( CU_SYNC_BUSY_MS ); continue; }
+                if ( code === 'rules_changed' && ! restarted ) { restarted = true; offset = 0; continue; }
+                // Stop at once: run_closed (never re-add what an Undo just removed) and a second
+                // rules_changed (R5). Anything else — no reply, timeout, an error, busy past 120 s — is a
+                // transport failure: one retry at the same offset, then the stop.
+                const stopNow = code === 'run_closed' || code === 'rules_changed';
+                if ( ! stopNow && ! retried ) { retried = true; continue; }
+                el.innerHTML = cuSyncStopNotice( last, stopNow && last ? '' : message, lastErr );
                 btn.disabled = false;
+                break;
             }
-        }).catch(err => {
-            const el = document.getElementById('cu-push-result');
-            el.innerHTML = cuNoReplyNotice('sync', err);
-            btn.disabled = false;
-        });
-    });
+        } finally {
+            release();
+        }
+        if ( last ) { activateUndoFromResponse( last ); }
+        cuNotifyRulesChanged();
+    }
 
     const undoLastPushSyncBtn = document.getElementById('cu-btn-undo-last-push-sync');
     if (undoLastPushSyncBtn) {
