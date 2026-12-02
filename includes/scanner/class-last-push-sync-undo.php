@@ -87,6 +87,12 @@ class LastPushSyncUndo {
     }
 
     public function undo( string $repo ): array|\WP_Error {
+        // 1.9.14 — close an open batched Sync run FIRST, before the record is read: a batch still
+        // running re-checks the run before each write (R6) and stops, so no rule is added into a
+        // record this Undo has already read and is about to delete (at most the one rule being
+        // inserted at that moment, the window AC-4 accepts). Closing it last let a running Sync
+        // keep adding rules that ended up in no record.
+        SyncRun::close_open();
         $manifest = $this->manifest();
 
         if ( null === $manifest ) {
@@ -122,7 +128,7 @@ class LastPushSyncUndo {
         }
 
         delete_option( self::OPTION );
-        SyncRun::close_open();
+        SyncRun::close_open(); // A run started while this Undo ran stops here too.
 
         return array(
             'deleted_rule_count'   => $deleted,

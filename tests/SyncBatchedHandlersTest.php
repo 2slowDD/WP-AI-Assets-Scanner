@@ -18,12 +18,23 @@ require_once __DIR__ . '/Support/FakeLockDb.php';
 class BatchRepo extends FakeRuleRepository {
     public static ?int $die_after   = null;
     public static ?int $close_after = null;
+    /** @var callable|null fired once, right after the first delete_rule() (a request racing an Undo). */
+    public static $on_delete = null;
 
     public static function create_rule( array $data ): int|\WP_Error {
         if ( str_starts_with( $data['asset_handle'], 'bad-' ) ) {
             return new \WP_Error( 'db_error', 'Data too long for column' );
         }
-        $id = parent::create_rule( $data );
+        $before = count( self::$rules );
+        $id     = parent::create_rule( $data );
+        // The parent numbers a new rule count + 200, which repeats an id once a rule was deleted; CU's ids never repeat.
+        if ( count( self::$rules ) > $before ) {
+            $others = array_column( array_slice( self::$rules, 0, -1 ), 'id' );
+            if ( in_array( $id, $others, true ) ) {
+                $id = max( $others ) + 1;
+                self::$rules[ count( self::$rules ) - 1 ]['id'] = $id;
+            }
+        }
         if ( null !== self::$die_after && count( self::$rules ) >= self::$die_after ) {
             self::$die_after = null;
             throw new \RuntimeException( 'killed' );
@@ -33,6 +44,16 @@ class BatchRepo extends FakeRuleRepository {
             SyncRun::close_open();
         }
         return $id;
+    }
+
+    public static function delete_rule( int $id ): bool {
+        $ok = parent::delete_rule( $id );
+        if ( null !== self::$on_delete ) {
+            $fn              = self::$on_delete;
+            self::$on_delete = null;
+            $fn();
+        }
+        return $ok;
     }
 }
 if ( ! class_exists( 'CodeUnloader\\Core\\RuleRepository', false ) ) {
@@ -66,6 +87,7 @@ class SyncBatchedHandlersTest extends TestCase {
         FakeRuleRepository::reset();
         BatchRepo::$die_after   = null;
         BatchRepo::$close_after = null;
+        BatchRepo::$on_delete   = null;
         $this->options  = [];
         $this->captured = null;
         $this->error    = null;
@@ -278,6 +300,35 @@ class SyncBatchedHandlersTest extends TestCase {
         $this->assertSame( 'run_closed', $this->error['code'] );
         $this->assertCount( 0, FakeRuleRepository::$rules, 'nothing re-added' );
         $this->assertNull( $this->db->row );
+    }
+
+    // -------------------------------------------------------------- C1 (final review): Undo while a run is in flight
+    /**
+     * A batch arrives while Undo is deleting the record's rules (another tab, or a request already in
+     * flight). Undo closes the run BEFORE it reads the record, so the batch answers run_closed and adds
+     * nothing; had the run stayed open until Undo's end, the batch would add rules into a record Undo
+     * has already read and then deletes — rules left in Code Unloader with no Undo.
+     */
+    public function test_c1_a_batch_racing_undo_answers_run_closed_and_leaves_no_unrecorded_rule(): void {
+        $this->stub( $this->json_n( 120 ) );
+        $this->batch( 0 );
+        $this->assertSame( 50, $this->captured['next_offset'] );
+        $this->assertFalse( $this->options[ SyncRun::OPTION ]['complete'], 'the run is still open when Undo starts' );
+        $raced = null;
+        BatchRepo::$on_delete = function () use ( &$raced ): void {
+            $this->batch( 50 );                              // the next batch lands mid-Undo
+            $raced = [ 'error' => $this->error, 'success' => $this->captured ];
+        };
+        $this->captured = null; $this->error = null;
+        ( new ScannerAjax() )->undo_last_push_sync();
+        $this->assertNotNull( $raced, 'the racing batch ran (non-vacuity)' );
+        $this->assertNull( $raced['success'], 'the racing batch did not succeed' );
+        $this->assertSame( 'run_closed', $raced['error']['code'] ?? null );
+        $this->assertSame( 50, $this->captured['deleted_rule_count'] );
+        $this->assertSame( [], FakeRuleRepository::$rules, 'no rule is left in Code Unloader outside every record' );
+        $this->assertArrayNotHasKey( 'drspeed_aias_last_push_sync_undo', $this->options );
+        $this->assertFalse( $this->captured['undo_state']['available'] );
+        $this->assertNull( $this->db->row, 'lock released' );
     }
 
     // -------------------------------------------------------------- R6 / R8

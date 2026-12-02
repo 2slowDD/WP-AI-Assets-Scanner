@@ -31,6 +31,7 @@
     let outboxTickTimer  = null; // interval id for outbox polling (null = not ticking)
     let undoLastPushSyncState = initialUndoLastPushSyncState;
     let step4RenderEpoch = 0;     // bumped by every restoreStep4 render — see lockSyncPush()
+    let cuUndoHolds      = 0;     // Sync / Push locks held — Undo stays disabled while any is held (lockSyncPush)
 
     const STEP_LABELS = {
         1: 'Step 1 \u2014 Discover Pages',
@@ -150,9 +151,11 @@
             return;
         }
 
-        btn.disabled = !isActive;
+        // 1.9.14 — while a Sync or Push runs, Undo stays disabled (lockSyncPush holds it): an Undo
+        // then would race the writes it is meant to reverse. The state is kept; release re-applies it.
+        btn.disabled = !isActive || cuUndoHolds > 0;
         btn.classList.toggle('is-active', isActive);
-        btn.setAttribute('aria-disabled', isActive ? 'false' : 'true');
+        btn.setAttribute('aria-disabled', btn.disabled ? 'true' : 'false');
     }
 
     function activateUndoFromResponse(data) {
@@ -4426,25 +4429,30 @@
 
     // --- Push to CU ---
 
-    // 1.8.7 — Sync / Push busy state. A large rule set keeps either request running for a long time
-    // and the server reports no progress, so the status line under the buttons (#cu-sync-push-busy,
-    // an always-present role="status" region in scanner-page.php) says what is happening: an
-    // indeterminate spinner, never a percentage. BOTH action buttons lock while a request is in
-    // flight (the other one used to stay clickable). release() empties the line and puts the OTHER
-    // button back exactly as it was; the CLICKED button stays with the handlers, whose rules are
-    // unchanged (success keeps it disabled, error / Cancel re-enable it). Callers run it as
-    // post(...).finally(release), so every exit clears the line by construction — Push's
-    // needs_confirm answer included: it releases BEFORE the confirm dialog (nothing is in flight while
-    // the dialog is up) and the confirmed request locks again. No Cancel control: aborting the fetch
-    // cannot stop the server-side write. A missing line fails open — the lock and the request happen.
-    // A release() from before the latest restoreStep4 render does nothing: that render owns the
-    // buttons and the line now (step4RenderEpoch).
+    // 1.8.7 — Sync / Push busy state. The status line under the buttons (#cu-sync-push-busy, an
+    // always-present role="status" region in scanner-page.php) says what is happening, with an
+    // indeterminate spinner. Push reports no progress, so its text stays put; the batched Sync
+    // (1.9.14) rewrites it after every batch through release.update() ("N of M rules"). BOTH action
+    // buttons lock while a request is in flight, and so does Undo (1.9.14 — an Undo during a Sync or
+    // Push would race its writes): Undo is held through cuUndoHolds, so a re-render cannot switch it
+    // back on mid-run, and release() re-applies its stored state. release() empties the line and puts
+    // the OTHER button back exactly as it was; the CLICKED button stays with the handlers (success
+    // keeps it disabled, error / Cancel re-enable it). Push runs post(...).finally(release) — its
+    // needs_confirm answer releases BEFORE the confirm dialog (nothing is in flight while the dialog
+    // is up) and the confirmed request locks again; cuRunSync releases in a finally around its whole
+    // batch loop. Either way every exit clears the line. No Cancel control: aborting the fetch cannot
+    // stop the server-side write. A missing line fails open — the lock and the request happen. A
+    // release() from before the latest restoreStep4 render touches neither the line nor the buttons:
+    // that render owns them now (step4RenderEpoch); it still drops its Undo hold, once.
     function lockSyncPush( clickedBtn, message ) {
         const epoch = step4RenderEpoch;
         const other = document.getElementById( clickedBtn.id === 'cu-btn-push' ? 'cu-btn-sync' : 'cu-btn-push' );
         const otherWasDisabled = other ? other.disabled : false;
         clickedBtn.disabled = true;
         if ( other ) { other.disabled = true; }
+        let holdsUndo = true;
+        cuUndoHolds++;
+        setUndoLastPushSyncState( undoLastPushSyncState );
         const line = document.getElementById( 'cu-sync-push-busy' );
         let text = null;
         if ( line ) {
@@ -4457,6 +4465,11 @@
             line.appendChild( text );
         }
         const release = function release() {
+            if ( holdsUndo ) {
+                holdsUndo = false;
+                cuUndoHolds--;
+                setUndoLastPushSyncState( undoLastPushSyncState );
+            }
             if ( epoch !== step4RenderEpoch ) { return; }
             if ( line ) { line.textContent = ''; }
             if ( other ) { other.disabled = otherWasDisabled; }
@@ -4561,7 +4574,7 @@
         const release = lockSyncPush( btn, 'Syncing with Code Unloader… This can take a while for large rule sets.' );
         const el      = document.getElementById( 'cu-push-result' );
         const jobId   = scanJobId;   // a Step-4 re-render mid-run must not move later batches to another scan
-        let offset = 0, retried = false, restarted = false, busyWaits = 0, last = null, lastErr = null;
+        let offset = 0, retried = false, restarted = false, busyWaits = 0, last = null, lastErr = null, closed = false;
         try {
             for ( ;; ) {
                 let res = null;
@@ -4583,6 +4596,7 @@
                 // transport failure: one retry at the same offset, then the stop.
                 const stopNow = code === 'run_closed' || code === 'rules_changed';
                 if ( ! stopNow && ! retried ) { retried = true; continue; }
+                closed = code === 'run_closed';
                 el.innerHTML = cuSyncStopNotice( last, stopNow && last ? '' : message, lastErr );
                 btn.disabled = false;
                 break;
@@ -4590,7 +4604,10 @@
         } finally {
             release();
         }
-        if ( last ) { activateUndoFromResponse( last ); }
+        // run_closed: an Undo / Push elsewhere removed or replaced the Undo record, so the last good
+        // reply's undo_state is stale — Undo stays unavailable until the next page render reads it.
+        if ( closed ) { setUndoLastPushSyncState( { available: false } ); }
+        else if ( last ) { activateUndoFromResponse( last ); }
         cuNotifyRulesChanged();
     }
 

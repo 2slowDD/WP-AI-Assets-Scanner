@@ -28,17 +28,22 @@ const STOP = (done, total) => '<div class="notice notice-error"><p>' + D1H(done,
 // follows the browser locale fails the D7 arm or the NBSP arm on any machine.
 const SITE = { ajaxUrl: '', nonce: 'n', siteUrl: 's', outbox: { state: 'none' } };
 const SYNC_BUSY = 'Syncing with Code Unloader… This can take a while for large rule sets.';
+// An Undo record from an earlier Push / Sync, as the page localizes it.
+const UNDO_ON = { available: true, operation: 'push', created_at: '2026-12-01T00:00:00+00:00', counts: { safe: 1, aggressive: 2, already_present: 0 } };
 
 function setup(replies, opts = {}) {
   const reqs = [];
   const pushReqs = [];
+  const undoDisabled = () => (h.els['cu-btn-undo-last-push-sync'] ? h.els['cu-btn-undo-last-push-sync'].disabled : null);
   const h = createHarness({
-    drspeedAias: 'sep' in opts ? (opts.sep === undefined ? SITE : Object.assign({}, SITE, { thousandsSep: opts.sep })) : Object.assign({}, SITE, { thousandsSep: '.' }),
+    drspeedAias: opts.site || Object.assign({},
+      'sep' in opts ? (opts.sep === undefined ? SITE : Object.assign({}, SITE, { thousandsSep: opts.sep })) : Object.assign({}, SITE, { thousandsSep: '.' }),
+      opts.undoAvailable ? { lastPushSyncUndo: UNDO_ON } : {}),
     fetch: (url, opt) => {
       const body = opt && opt.body;
       const action = body && typeof body.get === 'function' ? body.get('action') : '?';
       if (action === 'drspeed_aias_push_to_cu' && opts.push) {
-        pushReqs.push({ client: String(body.get('client')), confirmed: String(body.get('confirmed')) });
+        pushReqs.push({ client: String(body.get('client')), confirmed: String(body.get('confirmed')), undo: undoDisabled() });
         return Promise.resolve({ ok: true, json: () => Promise.resolve(opts.push) });
       }
       if (action !== 'drspeed_aias_sync_to_cu') {
@@ -47,6 +52,7 @@ function setup(replies, opts = {}) {
       reqs.push({
         offset: String(body.get('offset')), client: String(body.get('client')), batch: String(body.get('batch')),
         line: h.els['cu-sync-push-busy'].textContent,   // the busy line as it reads when this request goes out
+        undo: undoDisabled(),                            // the Undo button as it is when this request goes out
       });
       if (replies.length === 0) { return new Promise(() => {}); }
       const r = replies.shift();
@@ -60,7 +66,10 @@ function setup(replies, opts = {}) {
     },
   });
   h.els['cu-btn-undo-last-push-sync'] = makeEl('cu-btn-undo-last-push-sync', 'button');
-  h.els['cu-btn-undo-last-push-sync'].disabled = true;
+  // The page renders Undo from the localized state (setUndoLastPushSyncState at load ran before this element existed).
+  const undoOn = !!(opts.undoAvailable || (opts.site && opts.site.lastPushSyncUndo));
+  h.els['cu-btn-undo-last-push-sync'].disabled = !undoOn;
+  if (undoOn) { h.els['cu-btn-undo-last-push-sync'].classList.add('is-active'); }
   // cuNotifyRulesChanged() falls back to localStorage in the harness (no BroadcastChannel): count it.
   const ls = h.sandbox.localStorage;
   const setItem = ls.setItem;
@@ -260,6 +269,53 @@ test('Push refusal: too_many_rules shows the message alone, escaped; the request
   t.h.els['cu-btn-push'].click();
   await flush();
   assert.strictEqual(t.result(), '<div class="notice notice-error"><p>Error: No internal rules to push</p></div>', 'every other Push error keeps today\'s rendering');
+});
+
+// ---------------------------------------------------------------- final review C1 (browser side)
+test('C1: Undo is disabled while every batch is out, then follows the last reply\'s undo_state', async () => {
+  const t = setup([ok(120, 50, { appended_aggressive: 50 }), ok(120, 100, { appended_aggressive: 100 }), ok(120, 120, { appended_aggressive: 120 })], { undoAvailable: true });
+  const undo = t.h.els['cu-btn-undo-last-push-sync'];
+  assert.strictEqual(undo.disabled, false, 'Undo was available before the Sync (non-vacuity)');
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.strictEqual(t.reqs.length, 3);
+  assert.deepStrictEqual(t.reqs.map((r) => r.undo), [true, true, true], 'Undo disabled while each batch request is out');
+  assert.strictEqual(undo.disabled, false, 'Undo back from the last reply\'s undo_state');
+  assert.ok(undo.classList.contains('is-active'));
+});
+
+test('C1: the Push lock holds Undo too', async () => {
+  const t = setup([], { undoAvailable: true, push: { success: true, data: { safe_count: 1, aggressive_count: 2, error_count: 0, error_message: '', undo_state: { available: true } } } });
+  t.h.els['cu-btn-push'].click();
+  await flush();
+  assert.strictEqual(t.pushReqs.length, 1);
+  assert.strictEqual(t.pushReqs[0].undo, true, 'Undo disabled while the Push request is out');
+  assert.strictEqual(t.h.els['cu-btn-undo-last-push-sync'].disabled, false, 'Undo from the Push reply afterwards');
+});
+
+test('C1: after a run_closed stop Undo is NOT re-enabled from the last good reply\'s (stale) undo_state', async () => {
+  const t = setup([ok(120, 50, { appended_aggressive: 50 }), err('run_closed', 'This Sync was closed by an Undo or Push.')], { undoAvailable: true });
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.strictEqual(t.result(), STOP(50, 120), t.result());
+  const undo = t.h.els['cu-btn-undo-last-push-sync'];
+  assert.strictEqual(undo.disabled, true, 'Undo stays disabled after run_closed');
+  assert.ok(!undo.classList.contains('is-active'), 'and is shown unavailable');
+  assert.strictEqual(undo.getAttribute('aria-disabled'), 'true');
+});
+
+test('C1: a stop that applies no undo_state puts Undo back exactly as it was', async () => {
+  let t = setup(['fail', 'fail'], { undoAvailable: true });
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.deepStrictEqual(t.reqs.map((r) => r.undo), [true, true], 'held while the requests were out');
+  assert.strictEqual(t.h.els['cu-btn-undo-last-push-sync'].disabled, false, 'available before ⇒ available after');
+  assert.ok(t.h.els['cu-btn-undo-last-push-sync'].classList.contains('is-active'));
+
+  t = setup(['fail', 'fail']);
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.strictEqual(t.h.els['cu-btn-undo-last-push-sync'].disabled, true, 'unavailable before ⇒ still disabled after');
 });
 
 (async () => {
