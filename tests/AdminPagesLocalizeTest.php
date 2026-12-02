@@ -17,14 +17,16 @@ class AdminPagesLocalizeTest extends TestCase {
     /** @var array<string,array> object name => localized data */
     private array $localized = [];
     private $saved_locale = null;
+    private int $enqueued = 0;
 
     public function setUp(): void {
         parent::setUp();
         WP_Mock::setUp();
         $this->localized    = [];
+        $this->enqueued     = 0;
         $this->saved_locale = $GLOBALS['wp_locale'] ?? null;
-        WP_Mock::userFunction( 'wp_enqueue_style' )->andReturn( true );
-        WP_Mock::userFunction( 'wp_enqueue_script' )->andReturn( true );
+        WP_Mock::userFunction( 'wp_enqueue_style' )->andReturnUsing( function () { $this->enqueued++; return true; } );
+        WP_Mock::userFunction( 'wp_enqueue_script' )->andReturnUsing( function () { $this->enqueued++; return true; } );
         WP_Mock::userFunction( 'wp_localize_script' )->andReturnUsing( function ( $handle, $name, $data ) {
             $this->localized[ $name ] = $data;
             return true;
@@ -65,6 +67,21 @@ class AdminPagesLocalizeTest extends TestCase {
         $this->locale( '.' );
         ( new AdminPages() )->enqueue_assets( 'toplevel_page_drspeed-aias' );
         $this->assertSame( '.', $this->localized['drspeedAias']['thousandsSep'] );
+    }
+
+    /**
+     * wp-compliance Rule 29: enqueue_assets() is an admin_enqueue_scripts callback; another plugin can
+     * fire that hook with null or a non-string. It must return without a TypeError and enqueue nothing.
+     */
+    public function test_rule29_a_null_or_non_string_hook_returns_without_enqueuing(): void {
+        $this->locale( '.' );
+        foreach ( [ null, 42, [ 'toplevel_page_drspeed-aias' ], false ] as $hook ) {
+            ( new AdminPages() )->enqueue_assets( $hook );
+        }
+        $this->assertSame( 0, $this->enqueued, 'nothing enqueued for a non-string hook' );
+        $this->assertSame( [], $this->localized );
+        ( new AdminPages() )->enqueue_assets( 'toplevel_page_drspeed-aias' );
+        $this->assertGreaterThan( 0, $this->enqueued, 'the scanner screen still enqueues (non-vacuity)' );
     }
 
     public function test_no_wp_locale_falls_back_to_a_comma(): void {

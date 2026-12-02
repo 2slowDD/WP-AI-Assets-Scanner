@@ -318,6 +318,33 @@ test('C1: a stop that applies no undo_state puts Undo back exactly as it was', a
   assert.strictEqual(t.h.els['cu-btn-undo-last-push-sync'].disabled, true, 'unavailable before ⇒ still disabled after');
 });
 
+// ---------------------------------------------------------------- final review M-e / T6-M2, T6-M3
+test('M-e: a success that is not done and does not advance is a transport failure: one retry, then D1', async () => {
+  const t = setup([ok(120, 50, { appended_aggressive: 50 }), ok(120, 50, { appended_aggressive: 50 }, false), ok(120, 50, { appended_aggressive: 50 }, false)]);
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.deepStrictEqual(t.reqs.map((r) => r.offset), ['0', '50', '50'], 'one retry at the same offset, no third resend');
+  assert.strictEqual(t.result(), STOP(50, 120), t.result());
+  assert.strictEqual(t.h.els['cu-btn-sync'].disabled, false, 'Sync is re-enabled');
+  assert.strictEqual(t.h.els['cu-sync-push-busy'].textContent, '', 'busy line released');
+});
+
+test('T6-M3: a throw inside the batch loop shows the no-reply notice, gives Sync back and releases the lock', async () => {
+  // The site separator getter throws, so the first progress update (cuNum) throws inside the loop.
+  const site = Object.assign({}, SITE, { lastPushSyncUndo: UNDO_ON });
+  Object.defineProperty(site, 'thousandsSep', { get() { throw new Error('boom'); }, enumerable: true });
+  const t = setup([ok(120, 50, { appended_aggressive: 50 })], { site });
+  t.h.els['cu-btn-sync'].click();
+  await flush();
+  assert.strictEqual(t.reqs.length, 1, 'no further request after the throw');
+  assert.ok(t.result().includes('No reply from the server. The Sync may still have gone through.'), t.result());
+  assert.strictEqual(t.h.els['cu-btn-sync'].disabled, false, 'Sync is re-enabled');
+  assert.strictEqual(t.h.els['cu-btn-push'].disabled, false, 'Push is released');
+  assert.strictEqual(t.h.els['cu-sync-push-busy'].textContent, '', 'busy line released');
+  assert.strictEqual(t.h.els['cu-btn-undo-last-push-sync'].disabled, false, 'the Undo hold is dropped');
+  assert.strictEqual(t.notified.length, 1, 'cuNotifyRulesChanged once');
+});
+
 (async () => {
   let failed = 0;
   for (const { name, fn } of tests) {

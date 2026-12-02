@@ -154,7 +154,6 @@ Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/pri
 = 1.9.14 =
 * Added: Sync works for scans of any size — it adds rules in batches, shows its progress, can be continued after an interruption, and Undo covers the whole Sync.
 * Changed: Push refuses scans with more than 120 rules and points to Sync.
-* Fixed: rule counts in Sync and Push messages use the site's number format.
 
 = 1.9.13 =
 * Changed: the "Some pages couldn't be fully scanned" notice sits below the page results, under Run Another Scan.

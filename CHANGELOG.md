@@ -12,9 +12,6 @@ All notable changes to AI Assets Scanner are documented here.
 ### Changed
 - Push refuses scans with more than 120 rules and points to Sync.
 
-### Fixed
-- Rule counts in Sync and Push messages use the site's number format.
-
 ---
 
 ## 1.9.13 — 2026-12-01

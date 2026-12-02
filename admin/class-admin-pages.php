@@ -33,7 +33,9 @@ class AdminPages {
         );
     }
 
-    public function enqueue_assets( string $hook ): void {
+    /** admin_enqueue_scripts callback — `mixed`: another plugin can fire the hook with null (wp-compliance Rule 29). */
+    public function enqueue_assets( mixed $hook ): void {
+        $hook  = is_string( $hook ) ? $hook : '';
         $pages = [ 'toplevel_page_drspeed-aias', 'dr-speed-ai-assets-scanner_page_drspeed-aias-settings', 'dr-speed-ai-assets-scanner_page_drspeed-aias-history' ];
         if ( ! in_array( $hook, $pages, true ) ) return;
         wp_enqueue_style( 'drspeed-aias-admin', DRSPEED_AIAS_URL . 'admin/css/dr-speed-ai-assets-scanner-admin.css', [], DRSPEED_AIAS_ASSET_VERSION );

@@ -4580,7 +4580,9 @@
                 let res = null;
                 try { res = await cuPostSyncBatch( jobId, offset ); } catch ( e ) { lastErr = e; }
                 const d = res && res.data && typeof res.data === 'object' ? res.data : null;
-                if ( res && res.success && d && Number( d.total ) > 0 ) {
+                // A success that is not done must move past the offset sent; one that does not is a
+                // transport failure (retry once, then stop), never a loop resending the same offset.
+                if ( res && res.success && d && Number( d.total ) > 0 && ( d.done || Number( d.next_offset ) > offset ) ) {
                     retried = false; busyWaits = 0; last = d;
                     offset  = Number( d.next_offset ) || 0;
                     release.update( 'Syncing with Code Unloader… ' + cuNum( offset ) + ' of ' + cuNum( d.total ) + ' rules' );
@@ -4601,6 +4603,11 @@
                 btn.disabled = false;
                 break;
             }
+        } catch ( e ) {
+            // Anything thrown in the loop (a reply the notices cannot read, a missing element): say so
+            // like a lost reply and give Sync back; the finally still releases the lock, once.
+            if ( el ) { el.innerHTML = cuNoReplyNotice( 'sync', e ); }
+            btn.disabled = false;
         } finally {
             release();
         }
