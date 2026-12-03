@@ -46,7 +46,7 @@ class BypassHandler {
 			// Asset CleanUp honors ?wpacu_no_load itself; defense-in-depth optional.
 		],
 		'wp-asset-clean-up-pro/wpacu.php'  => [
-			// Same early trigger as the free edition.
+			// Assumed to honor ?wpacu_no_load like the free edition (not verified against Pro).
 		],
 	];
 

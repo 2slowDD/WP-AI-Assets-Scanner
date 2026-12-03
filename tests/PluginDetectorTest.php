@@ -54,13 +54,14 @@ class PluginDetectorTest extends TestCase {
         $this->assertArrayNotHasKey( 'LiteSpeed Cache', $result['soft_block'] );
     }
 
-    public function test_detects_nitropack_as_soft_block(): void {
+    public function test_detects_nitropack_as_auto_bypass(): void {
         WP_Mock::userFunction( 'is_plugin_active' )
             ->with( 'nitropack/main.php' )->andReturn( true );
         WP_Mock::userFunction( 'is_plugin_active' )->andReturn( false );
 
         $result = ( new PluginDetector() )->detect();
-        $this->assertArrayHasKey( 'NitroPack', $result['soft_block'] );
+        $this->assertSame( [ 'nonitro' ], $result['auto_bypass']['nitropack'] );
+        $this->assertArrayNotHasKey( 'NitroPack', $result['soft_block'] );
     }
 
     public function test_detects_swift_performance_lite_by_its_real_main_file(): void {
@@ -85,7 +86,8 @@ class PluginDetectorTest extends TestCase {
             ->andReturnUsing( fn( $f ) => $f === $main_file );
 
         $result = ( new PluginDetector() )->detect();
-        $this->assertArrayHasKey( 'Asset CleanUp', $result['soft_warn'] );
+        $this->assertSame( [ 'wpacu_no_load' ], $result['auto_bypass'][ explode( '/', $main_file )[0] ] ?? null );
+        $this->assertArrayNotHasKey( 'Asset CleanUp', $result['soft_warn'] );
     }
 
     public function test_detects_scripts_to_footer_by_its_real_main_file(): void {
@@ -105,13 +107,14 @@ class PluginDetectorTest extends TestCase {
         $this->assertArrayHasKey( 'Flying Scripts', $result['soft_block'] );
     }
 
-    public function test_detects_perfmatters_as_soft_warn(): void {
+    public function test_detects_perfmatters_as_auto_bypass(): void {
         WP_Mock::userFunction( 'is_plugin_active' )
             ->with( 'perfmatters/perfmatters.php' )->andReturn( true );
         WP_Mock::userFunction( 'is_plugin_active' )->andReturn( false );
 
         $result = ( new PluginDetector() )->detect();
-        $this->assertArrayHasKey( 'Perfmatters', $result['soft_warn'] );
+        $this->assertSame( [ 'perfmattersoff' ], $result['auto_bypass']['perfmatters'] );
+        $this->assertArrayNotHasKey( 'Perfmatters', $result['soft_warn'] );
     }
 
     public function test_detects_code_unloader_version(): void {

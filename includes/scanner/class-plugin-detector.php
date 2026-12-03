@@ -13,10 +13,17 @@ class PluginDetector {
         // its page cache (see the OPTIMIZERS entry). Moved here from SOFT_BLOCK in
         // 1.7.78b — no manual disable needed.
         'swis-performance/swis-performance.php' => [ 'SWIS Performance', [ 'swis_disable=1' ] ],
+        // Each of these stands down for a request that carries its own "off" parameter
+        // (the bypass_query of its OPTIMIZERS entry), so no manual step is needed before
+        // a scan. The Pro edition of Asset CleanUp is assumed to honor the free edition's
+        // parameter (not verified against Pro).
+        'perfmatters/perfmatters.php'     => [ 'Perfmatters',   [ 'perfmattersoff' ] ],
+        'wp-asset-clean-up/wpacu.php'     => [ 'Asset CleanUp', [ 'wpacu_no_load' ] ],
+        'wp-asset-clean-up-pro/wpacu.php' => [ 'Asset CleanUp', [ 'wpacu_no_load' ] ],
+        'nitropack/main.php'              => [ 'NitroPack',     [ 'nonitro' ] ],
     ];
 
     private const SOFT_BLOCK = [
-        'nitropack/main.php'                                         => [ 'NitroPack',       'Delays JS loading and strips CSS server-side. Disable optimization features before scanning.' ],
         'hummingbird-performance/wp-hummingbird.php'                 => [ 'Hummingbird',     'Asset optimization active. Disable before scanning.' ],
         'w3-total-cache/w3-total-cache.php'                          => [ 'W3 Total Cache',  'Minification may be active. Disable JS/CSS minification before scanning.' ],
         'swift-performance-lite/performance.php'                     => [ 'Swift Performance', 'Asset optimization active. Disable before scanning.' ],
@@ -24,9 +31,6 @@ class PluginDetector {
     ];
 
     private const SOFT_WARN = [
-        'perfmatters/perfmatters.php'             => [ 'Perfmatters',        'May have dequeued assets already. Scan results may be incomplete.' ],
-        'wp-asset-clean-up/wpacu.php'             => [ 'Asset CleanUp',      'May have dequeued assets already. Scan results may be incomplete.' ],
-        'wp-asset-clean-up-pro/wpacu.php'         => [ 'Asset CleanUp',      'May have dequeued assets already. Scan results may be incomplete.' ],
         'scripts-to-footerphp/scripts-to-footer.php' => [ 'Scripts to Footer',  'Moves scripts — scan still works but results may be incomplete.' ],
     ];
 
