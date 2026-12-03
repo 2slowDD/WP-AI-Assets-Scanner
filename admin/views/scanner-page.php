@@ -68,15 +68,6 @@
             </div>
             <div id="cu-plugin-warnings"></div>
             <div class="cu-readiness-summary" id="cu-readiness-summary" hidden></div>
-            <div class="notice notice-warning inline" id="cu-bot-notice" style="display:none">
-                <p><strong>Before you scan:</strong> If Cloudflare, WordFence, or another bot-protection
-                tool is active on this site, temporarily disable rate limiting and bot blocking &mdash;
-                otherwise the scanner may be blocked or return incomplete results.
-                If you use Cloudflare, a permanent WAF bypass rule in
-                <a href="<?php echo esc_url( admin_url( 'admin.php?page=drspeed-aias-settings' ) ); ?>">Settings</a>
-                covers Cloudflare-issued blocks &mdash; but it does <strong>not</strong> raise your own
-                server's rate limit, so leave host-level throttling relaxed during the scan.</p>
-            </div>
         </section>
 
         <section class="cu-panel cu-discovery-card" aria-labelledby="cu-discovery-title">

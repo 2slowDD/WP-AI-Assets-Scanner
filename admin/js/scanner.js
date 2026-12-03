@@ -946,6 +946,32 @@
         if (compact) renderReadinessSummary();
     }
 
+    /**
+     * The advice shown ONLY after a scan was actually rate-limited (the "last scan" rows). It is
+     * the one place this panel may suggest relaxing a limit before scanning; a source test
+     * allows such wording in this function's body and nowhere else in the panel.
+     * Returns trusted markup: every dynamic value goes through esc().
+     */
+    function drspeedAiasThrottleAdvice(kind, name, settingsUrl) {
+        if (kind === 'cdn') {
+            const tName = esc(name).replace(/^./, c => c.toUpperCase());
+            return {
+                title: 'Your last scan was rate-limited by ' + tName,
+                body: 'Whoever manages it needs to allowlist the scanner; if that is you, <a href="' + esc(settingsUrl) + '">open the Cloudflare WAF Bypass settings</a>. If your origin also enforces a limit, an exemption alone will not be enough.',
+            };
+        }
+        if (kind === 'origin') {
+            return {
+                title: 'Your last scan was rate-limited by your origin server',
+                body: 'A CDN exemption will not help. Temporarily raise or disable Wordfence or host-level rate limiting before scanning.',
+            };
+        }
+        return {
+            title: 'Your last scan hit rate-limiting (429)',
+            body: 'If your site is behind a CDN, set up the exemption; otherwise check your origin or server rate limits.',
+        };
+    }
+
     function detectPlugins() {
         post('drspeed_aias_detect_plugins').then(res => {
             if (!res.success) return;
@@ -999,18 +1025,13 @@
                 html += `<div class="cu-readiness-row is-tip"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>CDN detected (${cdnName})</strong><p>If it rate-limits the scanner you may get incomplete results. Whoever manages it can allowlist the scanner; if that is you, <a href="${esc(d.cdn_notice.settings_url)}">open the Cloudflare WAF Bypass settings</a>.</p></div><span class="cu-readiness-badge">Tip</span></div>`;
             }
 
-            // A1: last scan was rate-limited — attribution-branched pre-scan notice (supersedes cdn_notice for same CDN, server-side)
+            // The last scan was rate-limited: something that happened, so it stays amber ("Review").
+            // Supersedes cdn_notice for the same CDN (server-side).
             if (d.last_scan_throttle) {
                 const t = d.last_scan_throttle;
+                const advice = drspeedAiasThrottleAdvice(t.kind, t.name, t.settings_url);
                 noteCount++;
-                if (t.kind === 'cdn') {
-                    const tName = esc(t.name).replace(/^./, c => c.toUpperCase());
-                    html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Your last scan was rate-limited by ${tName}</strong><p>Whoever manages it needs to allowlist the scanner; if that is you, <a href="${esc(t.settings_url)}">open the Cloudflare WAF Bypass settings</a>. If your origin also enforces a limit, an exemption alone will not be enough.</p></div><span class="cu-readiness-badge">Review</span></div>`;
-                } else if (t.kind === 'origin') {
-                    html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Your last scan was rate-limited by your origin server</strong><p>A CDN exemption will not help. Temporarily raise or disable Wordfence or host-level rate limiting before scanning.</p></div><span class="cu-readiness-badge">Review</span></div>`;
-                } else {
-                    html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Your last scan hit rate-limiting (429)</strong><p>If your site is behind a CDN, set up the exemption; otherwise check your origin or server rate limits.</p></div><span class="cu-readiness-badge">Review</span></div>`;
-                }
+                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>${advice.title}</strong><p>${advice.body}</p></div><span class="cu-readiness-badge">Review</span></div>`;
             }
 
             // Auto-bypass: compact single-line banner
@@ -1466,7 +1487,6 @@
     function updateCreditBadge() {
         saveEtCarryOver(); // FU-AAS-ET-VIEW-PERSIST — persists the ET carry-over view (no-op otherwise)
         const badge      = document.getElementById('cu-credit-badge');
-        const notice     = document.getElementById('cu-bot-notice');
         const numEl      = document.getElementById('cu-credit-num');
         const desEl      = document.getElementById('cu-credit-deselected');
         const selected   = selectedUrls.length;
@@ -1477,7 +1497,6 @@
 
         if (!badge) return;
         badge.style.display = '';
-        if (notice) notice.style.display = '';
         numEl.textContent = totalCredits;
 
         if (deselected > 0) {

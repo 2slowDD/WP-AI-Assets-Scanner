@@ -122,3 +122,20 @@ test('is-info / is-tip badge and icon colours meet 4.5:1', () => {
   ['is-info .cu-readiness-icon', 'is-tip .cu-readiness-icon', 'is-info .cu-readiness-badge', 'is-tip .cu-readiness-badge']
     .forEach((sel) => assert.ok(seen.includes(sel), sel + ' has a rule with a background and a colour'));
 });
+
+test('after-throttle rows keep their exact wording', async () => {
+  const base = { cu_missing: false, soft_block: {}, soft_warn: {}, security_warn: {}, auto_bypass: {} };
+  const cdn = await panelFor(Object.assign({}, base, { last_scan_throttle: { name: 'cloudflare', kind: 'cdn', settings_url: 'https://site.test/s#cu-cloudflare-waf-bypass' } }));
+  assert.ok(cdn.html.includes('<strong>Your last scan was rate-limited by Cloudflare</strong><p>Whoever manages it needs to allowlist the scanner; if that is you, <a href="https://site.test/s#cu-cloudflare-waf-bypass">open the Cloudflare WAF Bypass settings</a>. If your origin also enforces a limit, an exemption alone will not be enough.</p>'));
+  const origin = await panelFor(Object.assign({}, base, { last_scan_throttle: { name: 'origin', kind: 'origin' } }));
+  assert.ok(origin.html.includes('<strong>Your last scan was rate-limited by your origin server</strong><p>A CDN exemption will not help. Temporarily raise or disable Wordfence or host-level rate limiting before scanning.</p>'));
+  const other = await panelFor(Object.assign({}, base, { last_scan_throttle: { name: 'x', kind: 'unknown' } }));
+  assert.ok(other.html.includes('<strong>Your last scan hit rate-limiting (429)</strong><p>If your site is behind a CDN, set up the exemption; otherwise check your origin or server rate limits.</p>'));
+});
+
+test('a markup-carrying CDN name is escaped in the after-throttle row', async () => {
+  const p = await panelFor({ cu_missing: false, soft_block: {}, soft_warn: {}, security_warn: {}, auto_bypass: {},
+    last_scan_throttle: { name: '<img src=x onerror=1>', kind: 'cdn', settings_url: 'javascript:alert(1)"><b>' } });
+  assert.ok(!p.html.includes('<img'), 'the name is text, not markup');
+  assert.ok(!p.html.includes('"><b>'), 'the URL cannot close the attribute');
+});

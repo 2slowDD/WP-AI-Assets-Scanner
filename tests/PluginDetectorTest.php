@@ -171,16 +171,17 @@ class PluginDetectorTest extends TestCase {
         $this->assertArrayHasKey( 'settings_url', $result['security_warn']['Wordfence'] );
     }
 
-    public function test_detects_wordfence_login_security_as_security_warn(): void {
+    public function test_wordfence_login_security_is_not_a_scan_concern(): void {
         WP_Mock::userFunction( 'is_plugin_active' )
             ->with( 'wordfence-login-security/wordfence-login-security.php' )->andReturn( true );
         WP_Mock::userFunction( 'is_plugin_active' )->andReturn( false );
+        // Stubbed so a re-added entry fails on the assertion below, not on an undefined function.
         WP_Mock::userFunction( 'admin_url' )
-            ->with( 'admin.php?page=drspeed-aias-settings' )
             ->andReturn( 'http://example.com/wp-admin/admin.php?page=drspeed-aias-settings' );
+        CuStateStubs::defaults();
 
         $result = ( new PluginDetector() )->detect();
-        $this->assertArrayHasKey( 'Wordfence Login Security', $result['security_warn'] );
+        $this->assertSame( [], $result['security_warn'], 'it guards logins only; it never blocks a page scan' );
     }
 
     public function test_detects_cloudflare_plugin_as_security_warn_with_anchor(): void {

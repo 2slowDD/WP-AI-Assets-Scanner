@@ -37,17 +37,12 @@ class PluginDetector {
     private const SECURITY_WARN = [
         'wordfence/wordfence.php' => [
             'Wordfence',
-            'Rate limiting or WAF may block the scanner. Temporarily disable rate limiting before scanning.',
-            null,
-        ],
-        'wordfence-login-security/wordfence-login-security.php' => [
-            'Wordfence Login Security',
-            'Rate limiting may block the scanner. Temporarily disable before scanning.',
+            'Wordfence can block some scan requests. If it does, the results screen lists those pages. Pages that give no results use no credits, unless you cancel the scan mid scan.',
             null,
         ],
         'cloudflare/cloudflare.php' => [
             'Cloudflare',
-            'Bot Fight Mode or WAF rules may block the scanner. Set up a permanent bypass rule, or temporarily disable bot protection before scanning.',
+            "Cloudflare's WAF or bot protection can block the scanner. Settings shows how to add a one-time Cloudflare rule that lets it through. If a scan is still blocked, AAS tells you afterwards. Pages that give no results use no credits, unless you cancel the scan mid scan.",
             'cu-cloudflare-waf-bypass',
         ],
     ];

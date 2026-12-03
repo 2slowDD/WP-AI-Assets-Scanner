@@ -1322,10 +1322,8 @@
     color: #405066;
     font-weight: 600;
 }
-#drspeed-aias-app .cu-readiness-card.is-compact #cu-plugin-warnings,
-#drspeed-aias-app .cu-readiness-card.is-compact #cu-bot-notice { display: none !important; }
+#drspeed-aias-app .cu-readiness-card.is-compact #cu-plugin-warnings { display: none !important; }
 #drspeed-aias-app .cu-readiness-card:not(.is-compact) .cu-readiness-summary { display: none; }
-#drspeed-aias-app #cu-bot-notice { margin: 12px 22px 18px; }
 
 #drspeed-aias-app .cu-discovery-card { padding: 22px; }
 #drspeed-aias-app .cu-discover-row {
