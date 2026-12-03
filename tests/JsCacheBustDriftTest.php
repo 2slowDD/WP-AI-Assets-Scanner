@@ -153,7 +153,7 @@ final class JsCacheBustDriftTest extends TestCase {
 		// (re-pinned in place after the final review, unreleased).
 		'1.9.14' => 'a0d3ec803789626b694fa03e71f3d01df7822aa84a2df64ccaa870424baf62db',
 		// 1.9.15 — one-click Code Unloader install; calmer Scan readiness panel (unreleased; re-pin in place).
-		'1.9.15' => '8ac858d9872b2025b3e30a58023c982faa61b2a9afc04da11da50ba352e416c4',
+		'1.9.15' => '5ad8e4695c2714108fe762ab1abe74210937c5acce0653868413e42a65f28d91',
 	);
 
 	/**
@@ -233,7 +233,7 @@ final class JsCacheBustDriftTest extends TestCase {
 		// runs, non-advancing reply = transport failure, loop throw caught (re-pinned in place, unreleased).
 		'1.0.11.23' => '86b917748f6daa8b21b8813dd7f1375857f7e153e9ee1c971b1e3407003d0208',
 		// 1.0.11.24 — one-click Code Unloader install; calmer Scan readiness panel (unreleased; re-pin in place).
-		'1.0.11.24' => '3a1d97e734ae81a3d8e0036073d4d57ae830d58a6c6a19e48e4e88e314a4a384',
+		'1.0.11.24' => '77f9b51702d73f0bea1a48748a400319a284385da02b20e2dba2ba978df06be8',
 	);
 
 	private function root(): string {
