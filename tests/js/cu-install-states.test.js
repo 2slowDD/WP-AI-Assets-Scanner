@@ -177,9 +177,14 @@ const SEC = { Wordfence: { reason: 'Wordfence can block some scan requests.' } }
 const kinds = (b) => b.rows().map((n) => (n === b.row() ? 'CU' : n.className.replace('cu-readiness-row ', '')));
 
 test('order: the Code Unloader row comes after the blocking rows and before the tips', async () => {
-  const b = await boot({ detect: [payload('missing', { install: true, activate_via: 'ajax' }, { soft_block: Object.assign({ 'W3 Total Cache': 'y' }, BLOCK), soft_warn: TIP, security_warn: SEC })] });
+  const b = await boot({ detect: [payload('missing', { install: true, activate_via: 'ajax' }, {
+    soft_block: Object.assign({ 'W3 Total Cache': 'y' }, BLOCK), soft_warn: TIP, security_warn: SEC,
+    last_scan_throttle: { name: 'origin', kind: 'origin' },
+    auto_bypass: { 'wp-rocket': ['nowprocket'] }, auto_bypass_labels: { 'wp-rocket': 'WP Rocket' },
+  })] });
   assert.ok(b.button(), 'the control is drawn (non-vacuity)');
-  assert.deepStrictEqual(kinds(b), ['is-critical', 'is-critical', 'CU', 'is-tip', 'is-tip']);
+  // Warning and ready rows do not gate the scan either, so they stay below the Code Unloader row.
+  assert.deepStrictEqual(kinds(b), ['is-critical', 'is-critical', 'CU', 'is-tip', 'is-tip', 'is-warning', 'is-ready']);
 });
 
 test('order: with blocking rows only, the Code Unloader row comes last', async () => {
