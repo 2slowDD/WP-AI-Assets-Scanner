@@ -4,6 +4,9 @@ namespace DrSpeedAIAS\Tests;
 use DrSpeedAIAS\Scanner\PluginDetector;
 use WP_Mock;
 use WP_Mock\Tools\TestCase;
+use DrSpeedAIAS\Tests\Support\CuStateStubs;
+
+require_once __DIR__ . '/Support/CuStateStubs.php';
 
 /**
  * FU-NEW-2 Phase 2 — target probe behavior tests.
@@ -18,6 +21,7 @@ class PluginDetectorTargetProbeTest extends TestCase {
     public function setUp(): void {
         parent::setUp();
         WP_Mock::setUp();
+        CuStateStubs::defaults();
     }
 
     public function tearDown(): void {

@@ -5,6 +5,9 @@ namespace DrSpeedAIAS\Tests;
 use DrSpeedAIAS\Scanner\PluginDetector;
 use WP_Mock;
 use WP_Mock\Tools\TestCase;
+use DrSpeedAIAS\Tests\Support\CuStateStubs;
+
+require_once __DIR__ . '/Support/CuStateStubs.php';
 
 class PluginDetectorTest extends TestCase {
     public function setUp(): void {
@@ -17,6 +20,7 @@ class PluginDetectorTest extends TestCase {
         // this file runs in isolation; in a full-suite run an earlier test file
         // happens to define the namespaced function first, which masked it.
         WP_Mock::userFunction( 'get_option' )->andReturnUsing( fn( $k, $default = false ) => $default );
+        CuStateStubs::defaults();
     }
     public function tearDown(): void { WP_Mock::tearDown(); parent::tearDown(); }
 

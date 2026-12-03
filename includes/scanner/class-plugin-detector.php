@@ -484,7 +484,9 @@ class PluginDetector {
         //
         // NB \DrSpeedAIAS\Settings is fully qualified on purpose — this file is in
         // namespace DrSpeedAIAS\Scanner and does not import it.
-        if ( ! is_plugin_active( self::CU_PLUGIN ) ) {
+        $cu_active = is_plugin_active( self::CU_PLUGIN );
+        [ $result['cu_state'], $result['cu_actions'] ] = self::cu_install_state( $cu_active );
+        if ( ! $cu_active ) {
             $result['cu_missing'] = true;
         } elseif ( ! ( new \DrSpeedAIAS\Settings() )->get_omit_cu_bypass() ) {
             $data    = get_plugin_data( \WP_PLUGIN_DIR . '/' . self::CU_PLUGIN );
@@ -498,6 +500,53 @@ class PluginDetector {
         }
 
         return $result;
+    }
+
+    /**
+     * Code Unloader's install state, and what the current user may do about it from the
+     * scanner screen. Read-only. Also runs without a user (the scheduled re-send of a queued
+     * scan calls detect()): current_user_can() is false there, so it stops after one read.
+     *
+     * - state: 'active' | 'inactive' (installed, not active) | 'missing'.
+     * - activate_via: 'ajax' from WordPress 6.5 (core's activate action), 'link' on an older
+     *   single site (core's own activate link), '' when this user cannot activate it, or on an
+     *   older multisite (no network-wide activation through a link).
+     * - install: only for a user who can also activate — nobody is left with an installed
+     *   plugin they cannot switch on. Core maps install_plugins to "no" under
+     *   DISALLOW_FILE_MODS and for a multisite user who is not a super admin.
+     * - activate_url: only for 'link'. Unescaped on purpose: it travels in a JSON payload and
+     *   the script validates it before using it. wp_nonce_url() would HTML-escape it.
+     *
+     * @return array{0:string,1:array{install:bool,activate_via:string,activate_url:string}}
+     */
+    private static function cu_install_state( bool $active ): array {
+        self::load_plugin_api();
+        $actions = [ 'install' => false, 'activate_via' => '', 'activate_url' => '' ];
+        if ( $active ) {
+            return [ 'active', $actions ];
+        }
+
+        $state = array_key_exists( self::CU_PLUGIN, get_plugins() ) ? 'inactive' : 'missing';
+        if ( ! current_user_can( 'activate_plugin', self::CU_PLUGIN ) ) {
+            return [ $state, $actions ];
+        }
+
+        if ( version_compare( (string) get_bloginfo( 'version' ), '6.5', '>=' ) ) {
+            $actions['activate_via'] = 'ajax';
+        } elseif ( ! is_multisite() ) {
+            $actions['activate_via'] = 'link';
+            $actions['activate_url'] = add_query_arg(
+                [
+                    'action'   => 'activate',
+                    'plugin'   => rawurlencode( self::CU_PLUGIN ),
+                    '_wpnonce' => wp_create_nonce( 'activate-plugin_' . self::CU_PLUGIN ),
+                ],
+                admin_url( 'plugins.php' )
+            );
+        }
+
+        $actions['install'] = 'missing' === $state && '' !== $actions['activate_via'] && current_user_can( 'install_plugins' );
+        return [ $state, $actions ];
     }
 
     /**
