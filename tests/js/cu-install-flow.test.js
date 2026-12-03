@@ -431,3 +431,95 @@ test('a re-draw does not move focus when it was outside the control', async () =
     assert.strictEqual(doc.activeElement, status, 'focus is back on the status line');
   });
 });
+
+// Screen readers hear the success once: wp.a11y.speak() with the done row's title, only when a
+// step this control started ends with Code Unloader active.
+const DONE = 'Code Unloader is active';
+const spoken = (b) => b.speaks.map((s) => s[0]);
+
+test('announce: install + activate from Step 1 speaks the done title exactly once', async () => {
+  const b = await boot({ detect: [P.missingAjax(), P.active()], localStorage: { drspeed_aias_result: CACHED_RESULT } });
+  b.button().click(); b.updates.succeed();
+  assert.deepStrictEqual(spoken(b), [], 'nothing while the step runs');
+  b.tick(100); b.updates.succeed();
+  await b.settle();
+  assert.strictEqual(b.row().className, 'cu-readiness-row is-ready', 'the flow finished (non-vacuity)');
+  assert.deepStrictEqual(spoken(b), [DONE]);
+  b.h.sandbox.window.__cuTest.cuInstall.refresh();        // a later answer that is still "active"
+  await b.settle();
+  assert.deepStrictEqual(spoken(b), [DONE], 'not repeated');
+});
+
+test('announce: install + activate from the Step 4 card speaks once, not once per place', async () => {
+  const b = await boot({ detect: [P.missingAjax(), P.active()], localStorage: { drspeed_aias_result: CACHED_RESULT } });
+  assert.ok(b.button('step1') && b.button('step4'), 'both places show the control (non-vacuity)');
+  b.button('step4').click(); b.updates.succeed(); b.tick(100); b.updates.succeed();
+  await b.settle();
+  assert.strictEqual(b.h.els['cu-btn-sync'].style.display, '', 'the flow finished (non-vacuity)');
+  assert.deepStrictEqual(spoken(b), [DONE]);
+});
+
+test('announce: activate only (B over AJAX) speaks once', async () => {
+  const b = await boot({ detect: [P.inactiveAjax(), P.active()] });
+  b.button().click(); b.tick(100); b.updates.succeed();
+  await b.settle();
+  assert.deepStrictEqual(spoken(b), [DONE]);
+});
+
+test('announce: 6.2-6.4, install then the Finish link; the return that finds it active speaks once', async () => {
+  const b = await boot({ detect: [P.missingLink(), P.active()] });
+  b.button().click(); b.updates.succeed();
+  b.link().click();
+  b.h.sandbox.document.visibilityState = 'visible';
+  b.h.docListeners.visibilitychange.forEach((f) => f());
+  await b.settle();
+  assert.strictEqual(b.row().className, 'cu-readiness-row is-ready', 'the flow finished (non-vacuity)');
+  assert.deepStrictEqual(spoken(b), [DONE]);
+});
+
+test('announce: the activate link (B on 6.2-6.4) clicked, then the return finds it active: speaks once', async () => {
+  const b = await boot({ detect: [P.inactiveLink(), P.active()] });
+  b.link().click();
+  b.h.docListeners.visibilitychange.forEach((f) => f());
+  await b.settle();
+  assert.strictEqual(b.row().className, 'cu-readiness-row is-ready', 'the flow finished (non-vacuity)');
+  assert.deepStrictEqual(spoken(b), [DONE]);
+});
+
+test('announce: never on failure', async () => {
+  const i = await boot({ detect: [P.missingAjax()] });
+  i.button().click(); i.updates.fail({ errorCode: 'x', errorMessage: 'Could not copy files.' });
+  assert.strictEqual(i.status().startsWith('Install didn\'t finish.'), true, 'the install failed (non-vacuity)');
+  const a = await boot({ detect: [P.inactiveAjax()] });
+  a.button().click(); a.tick(100); a.updates.fail({ errorCode: 'x', errorMessage: 'Plugin file does not exist.' });
+  assert.strictEqual(a.status().startsWith('Activation didn\'t finish.'), true, 'the activation failed (non-vacuity)');
+  const f = await boot({ detect: [P.missingAjax(), P.inactiveAjax()] });
+  f.button().click(); f.updates.fail({ errorCode: 'folder_exists', errorMessage: 'Destination folder already exists.' });
+  await f.settle();
+  assert.strictEqual(f.button().textContent, 'Activate Code Unloader', 'folder_exists refreshed to B (non-vacuity)');
+  assert.deepStrictEqual([spoken(i), spoken(a), spoken(f)], [[], [], []]);
+});
+
+test('announce: not when the page loads already active, nor when it becomes active without a step from this control', async () => {
+  const d = await boot({ detect: [P.active()], localStorage: { drspeed_aias_result: CACHED_RESULT } });
+  assert.strictEqual(d.h.els['cu-cu-status-title'].textContent, DONE, 'drawn in the done state (non-vacuity)');
+  d.h.sandbox.window.__cuTest.cuInstall.refresh();
+  await d.settle();
+  assert.deepStrictEqual(spoken(d), []);
+  // Activated elsewhere (not through this control's link): the return re-checks, the row turns green, no announcement.
+  const e = await boot({ detect: [P.inactiveLink(), P.active()] });
+  e.h.docListeners.visibilitychange.forEach((f) => f());
+  await e.settle();
+  assert.strictEqual(e.row().className, 'cu-readiness-row is-ready', 'it did become active (non-vacuity)');
+  assert.deepStrictEqual(spoken(e), []);
+});
+
+test('announce: without wp.a11y the flow finishes and nothing throws', async () => {
+  const b = await boot({ detect: [P.missingAjax(), P.active()], noA11y: true });
+  assert.strictEqual(b.h.sandbox.window.wp.a11y, undefined, 'wp.a11y is absent (non-vacuity)');
+  b.button().click(); b.updates.succeed(); b.tick(100);
+  assert.doesNotThrow(() => b.updates.succeed());
+  await b.settle();
+  assert.strictEqual(b.row().className, 'cu-readiness-row is-ready');
+  assert.strictEqual(b.row().querySelector('strong').textContent, DONE);
+});

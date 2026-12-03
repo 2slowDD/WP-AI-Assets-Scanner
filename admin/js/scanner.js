@@ -990,6 +990,7 @@
             installed: false,      // this page view finished an install (the link then reads "Finish: …")
             message: '', detail: '',
             justActivated: false,  // became active during this page view → the green success row
+            started: false,        // the user started a step here (a click); its success is announced once
             refreshing: false, listening: false, linkShown: false,
             watchdog: null, lockPoll: null,
         };
@@ -1090,6 +1091,7 @@
                 link.target = '_blank';
                 link.rel = 'noopener';
                 link.setAttribute( 'data-cu-install', where );
+                link.addEventListener( 'click', function () { st.started = true; } );
                 wrap.appendChild( link );
                 parent.insertBefore( wrap, status );
                 parent.insertBefore( el( 'p', 'cu-cu-install-help', COPY.finishHelp ), status );
@@ -1299,6 +1301,7 @@
             var btn = event ? ( event.currentTarget || event.target ) : null;
             dialogPlace = ( btn && typeof btn.getAttribute === 'function' && btn.getAttribute( 'data-cu-install' ) === 'step4' ) ? 'step4' : 'step1';
             relisten();
+            st.started = true;
             st.message = '';
             st.detail = '';
             st.pending = 'install';
@@ -1317,6 +1320,7 @@
         function onActivateClick() {
             if ( st.pending !== '' || view() !== 'B' ) return;
             relisten();
+            st.started = true;
             st.message = '';
             st.detail = '';
             beginActivate();
@@ -1394,7 +1398,8 @@
             var next = ( d.cu_state === 'active' || d.cu_state === 'inactive' || d.cu_state === 'missing' )
                 ? d.cu_state
                 : ( d.cu_missing === true ? 'missing' : 'active' );   // a payload without cu_state: view C or D
-            if ( st.known && st.cuState !== 'active' && next === 'active' ) st.justActivated = true;
+            var arrived = st.known && st.cuState !== 'active' && next === 'active';
+            if ( arrived ) st.justActivated = true;
             st.known = true;
             st.cuState = next;
             st.actions = ( d.cu_actions && typeof d.cu_actions === 'object' ) ? d.cu_actions : {};
@@ -1407,6 +1412,16 @@
                 st.detail = '';
             }
             render();
+            // The status line is emptied in the done state, so the success is said once through
+            // core's own live region: only for a step the user started here, never on a page load.
+            if ( arrived && st.started ) {
+                st.started = false;
+                announce( COPY.doneTitle );
+            }
+        }
+
+        function announce( text ) {
+            if ( window.wp && window.wp.a11y && typeof window.wp.a11y.speak === 'function' ) window.wp.a11y.speak( text );
         }
 
         function mountStep1( container ) {

@@ -127,6 +127,10 @@ async function boot(o) {
   const actions = [];
   const jq = o.noJQuery ? undefined : makeJQuery();
   const updates = makeWpUpdates(jq || makeJQuery(), o.updates);
+  // wp.a11y.speak as core's wp-a11y provides it; every call is recorded. o.noA11y: not loaded.
+  const speaks = [];
+  const wp = { updates: updates };
+  if (!o.noA11y) wp.a11y = { speak: function (message, politeness) { speaks.push([String(message), politeness === undefined ? undefined : String(politeness)]); } };
   const h = createHarness({
     extraIds: ['cu-readiness-state', 'cu-readiness-summary', 'cu-readiness-card', 'cu-cu-install-host', 'request-filesystem-credentials-dialog', 'step-4'],
     localStorage: o.localStorage,
@@ -137,7 +141,7 @@ async function boot(o) {
     // hides it (display: none) until core shows it with an inline display. Supplying it makes the
     // control take its production branch in dialogOpen(), not the inline-style fallback.
     globals: Object.assign({
-      wp: { updates: updates },
+      wp: wp,
       getComputedStyle: (el) => ({ display: (el && el.style && el.style.display) || (el && el.id === 'request-filesystem-credentials-dialog' ? 'none' : 'block') }),
     }, jq ? { jQuery: jq } : {}),
     fetch: function (url, opts) {
@@ -155,6 +159,10 @@ async function boot(o) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, data: {} }) });
     },
   });
+  // The harness element has no firstChild; the browser's is the first child node, innerHTML-parsed
+  // rows included. Defined before the panel is drawn (detectPlugins answers after a microtask), so
+  // an insertBefore( row, container.firstChild ) lands where a browser would put it.
+  Object.defineProperty(h.els['cu-plugin-warnings'], 'firstChild', { configurable: true, get() { return this._kids()[0] || null; } });
   // The browser's rule for focus(): it takes effect only on an element still in the page (its
   // parent chain reaches one of the page's own elements); otherwise focus stays where it was.
   const doc = h.sandbox.document;
@@ -166,8 +174,11 @@ async function boot(o) {
   await flush(); await flush();
   const warnings = h.els['cu-plugin-warnings'];
   const api = {
-    h, jq, updates, warnings,
-    row: () => warnings.children[0],
+    h, jq, updates, warnings, speaks,
+    // The panel's children in page order (innerHTML-drawn rows and inserted ones alike).
+    rows: () => warnings._kids().filter((n) => n && n.nodeType === 1),
+    // The Code Unloader row: the one panel child that holds the control's status line.
+    row: () => api.rows().find((n) => n.querySelector('p.cu-cu-install-status')) || null,
     card: () => h.els['cu-cu-install-host'],
     button: (where) => (where === 'step4' ? api.card() : api.row()).querySelector('button'),
     link: (where) => (where === 'step4' ? api.card() : api.row()).querySelector('a.button-primary'),
