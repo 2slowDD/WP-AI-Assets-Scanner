@@ -203,3 +203,25 @@ test('order: mounting again neither duplicates nor moves any row', async () => {
   assert.strictEqual(b.rows().length, before.length);
   b.rows().forEach((n, i) => assert.strictEqual(n, before[i], 'row ' + i + ' is the same node in the same place'));
 });
+
+// The panel's last visible row has no bottom border (`:last-child`). The Code Unloader row stays in
+// the panel while hidden, and after the blocking rows it can be the last child: it then carries the
+// `hidden` attribute, and a rule drops the border of the row before a hidden last row.
+test('order: a hidden Code Unloader row placed last is marked hidden; shown, it is not', async () => {
+  const d = await boot({ detect: [payload('active', {}, { soft_block: BLOCK })] });
+  assert.deepStrictEqual(kinds(d), ['is-critical', 'CU'], 'the hidden row is the last child (non-vacuity)');
+  assert.strictEqual(d.row().style.display, 'none');
+  assert.strictEqual(d.row().hidden, true);
+  const a = await boot({ detect: [payload('missing', { install: true, activate_via: 'ajax' }, { soft_block: BLOCK }), payload('active', {}, { soft_block: BLOCK })] });
+  assert.strictEqual(a.row().hidden, false, 'shown in view A');
+  a.button().click(); a.updates.succeed(); a.tick(100); a.updates.succeed();
+  await a.settle();
+  assert.strictEqual(a.row().className, 'cu-readiness-row is-ready', 'the green done row (non-vacuity)');
+  assert.strictEqual(a.row().hidden, false, 'the done row stays shown');
+});
+
+test('css: the row before a hidden last row has no bottom border', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../admin/css/dr-speed-ai-assets-scanner-admin.css'), 'utf8');
+  assert.ok(css.includes('#drspeed-aias-app .cu-readiness-row:last-child { border-bottom: 0; }'), 'the base rule (non-vacuity)');
+  assert.ok(/#drspeed-aias-app \.cu-readiness-row:has\(\s*\+\s*\.cu-readiness-row\[hidden\]:last-child\s*\)\s*\{\s*border-bottom:\s*0;\s*\}/.test(css));
+});

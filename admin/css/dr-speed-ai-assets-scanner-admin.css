@@ -1287,6 +1287,8 @@
     border-bottom: 1px solid #edf1f5;
 }
 #drspeed-aias-app .cu-readiness-row:last-child { border-bottom: 0; }
+/* A hidden row last in the panel (the Code Unloader row while it has nothing to show): the row before it is the last one on screen. */
+#drspeed-aias-app .cu-readiness-row:has(+ .cu-readiness-row[hidden]:last-child) { border-bottom: 0; }
 #drspeed-aias-app .cu-readiness-row p { margin: 3px 0 0; color: var(--cu-muted); }
 #drspeed-aias-app .cu-readiness-row label { display: block; margin-top: 8px; font-weight: 600; }
 #drspeed-aias-app .cu-readiness-icon {

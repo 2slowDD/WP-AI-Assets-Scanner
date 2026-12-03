@@ -1120,10 +1120,12 @@
             if ( ! st.known || ( v === 'D' && ! st.justActivated ) ) {
                 setText( rowStatus, '' );
                 row.style.display = 'none';
+                row.hidden = true;   // the stylesheet then treats the row before it as the last one
                 return;
             }
             var done = v === 'D';
             row.style.display = '';
+            row.hidden = false;
             row.className = 'cu-readiness-row ' + ( done ? 'is-ready' : 'is-info' );
             var icon = el( 'span', 'cu-readiness-icon', done ? '✓' : 'i' );
             icon.setAttribute( 'aria-hidden', 'true' );
