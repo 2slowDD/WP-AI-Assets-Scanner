@@ -9,6 +9,17 @@ use WP_Mock\Tools\TestCase;
 require_once __DIR__ . '/Support/CuStateStubs.php';
 require_once __DIR__ . '/SnapshotManagerTest.php';   // FakeRuleRepository
 
+/** A Code Unloader repository whose rule read fails (e.g. a build without the method, a broken cache). */
+class ThrowingCuRuleRepository {
+    public static function get_all_groups(): array {
+        return [ (object) [ 'id' => 7, 'name' => 'Mine', 'enabled' => 1 ] ];
+    }
+
+    public static function get_all_rules(): array {
+        throw new \RuntimeException( 'rule read failed' );
+    }
+}
+
 /**
  * drspeed_aias_detect_plugins tells the screen whether Push/Sync can run right now, read from
  * the real RulePusher (no repository injected): Code Unloader active AND its class loaded.
@@ -54,6 +65,7 @@ class DetectPluginsCuPayloadTest extends TestCase {
     public function test_cu_active_but_its_class_missing_reports_no_push(): void {
         $data = $this->run_detect( true );
         $this->assertSame( false, $data['can_push'], 'active without the repository class cannot push' );
+        $this->assertSame( false, $data['has_active_cu_rules'] );
         $this->assertSame( 'active', $data['cu_state'] );
     }
 
@@ -77,5 +89,21 @@ class DetectPluginsCuPayloadTest extends TestCase {
         $data = $this->run_detect( true );
         $this->assertSame( true, $data['can_push'] );
         $this->assertSame( false, $data['has_active_cu_rules'], 'rules in a disabled group are not active' );
+    }
+
+    public function test_a_failing_cu_repository_reports_no_push_and_keeps_the_rest_of_the_payload(): void {
+        class_alias( ThrowingCuRuleRepository::class, 'CodeUnloader\\Core\\RuleRepository' );
+        $log = tempnam( sys_get_temp_dir(), 'drspeed-aias-log' );
+        ini_set( 'error_log', $log );
+
+        $data = $this->run_detect( true );
+        $this->assertSame( false, $data['can_push'] );
+        $this->assertSame( false, $data['has_active_cu_rules'] );
+        foreach ( [ 'balance', 'cu_state', 'cu_actions' ] as $key ) {
+            $this->assertArrayHasKey( $key, $data );
+        }
+        $this->assertSame( 'active', $data['cu_state'] );
+        $this->assertStringContainsString( 'rule read failed', (string) file_get_contents( $log ), 'the failure is logged server-side' );
+        @unlink( $log );
     }
 }

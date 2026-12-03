@@ -254,11 +254,17 @@ class ScannerAjax {
 
         // 1.9.15: the same read-only checks Push and Sync run before they write, so the screen can
         // offer them as soon as Code Unloader is active, without a page reload.
-        $pusher = new RulePusher();
-        $cu     = [
-            'can_push'            => $pusher->can_push(),
-            'has_active_cu_rules' => $pusher->has_active_cu_rules(),
-        ];
+        $cu = [ 'can_push' => false, 'has_active_cu_rules' => false ];
+        try {
+            $pusher = new RulePusher();
+            $cu     = [
+                'can_push'            => $pusher->can_push(),
+                'has_active_cu_rules' => $pusher->has_active_cu_rules(),
+            ];
+        } catch ( \Throwable $e ) {
+            // Fail-quiet: a Code Unloader read error reports Push/Sync as unavailable; the rest of the payload still returns.
+            error_log( '[AI Assets Scanner] detect_plugins cu_readiness: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: exception detail is withheld from the browser and written to server error log only.
+        }
 
         wp_send_json_success( array_merge( $plugins, [ 'balance' => $balance ], $extra, $cu ) );
     }
