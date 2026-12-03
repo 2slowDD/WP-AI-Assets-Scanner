@@ -901,7 +901,19 @@
 
     // --- Step 1: Plugin detection ---
 
-    let readinessStats = { critical: 0, warnings: 0, bypasses: 0 };
+    let readinessStats = { confirm: 0, tips: 0, notes: 0, bypasses: 0 };
+
+    // Up to four parts joined by " · "; a part whose count is 0 is left out. The Code Unloader
+    // row is informational and is never counted. Nothing to say reads "Ready to scan".
+    function drspeedAiasReadinessSummaryText( s ) {
+        const parts = [];
+        const add = function ( n, one, many ) { if ( n > 0 ) parts.push( n === 1 ? one : n + ' ' + many ); };
+        add( s.bypasses, '1 automatic bypass', 'automatic bypasses' );
+        add( s.confirm, '1 item to confirm', 'items to confirm' );
+        add( s.tips, '1 tip', 'tips' );
+        add( s.notes, '1 note from your last scan', 'notes from your last scan' );
+        return parts.length ? parts.join( ' · ' ) : 'Ready to scan';
+    }
 
     function renderReadinessSummary() {
         const summary = document.getElementById('cu-readiness-summary');
@@ -909,11 +921,7 @@
         summary.innerHTML = '';
 
         const copy = document.createElement('span');
-        const bypassCopy = readinessStats.bypasses > 0
-            ? readinessStats.bypasses + ' automatic ' + (readinessStats.bypasses === 1 ? 'bypass' : 'bypasses')
-            : 'No automatic bypasses';
-        const warningCopy = readinessStats.warnings + readinessStats.critical;
-        copy.textContent = bypassCopy + ' · ' + warningCopy + ' ' + (warningCopy === 1 ? 'warning' : 'warnings');
+        copy.textContent = drspeedAiasReadinessSummaryText( readinessStats );
 
         const button = document.createElement('button');
         button.type = 'button';
@@ -949,14 +957,14 @@
                 setResultText('cu-metric-balance', availableBalance === null ? '\u2014' : Math.max(0, availableBalance));
             }
             let html = '';
-            let criticalCount = 0;
-            let warningCount = 0;
+            let confirmCount = 0;
+            let tipCount = 0;
+            let noteCount = 0;
             let bypassCount = 0;
 
-            // Code Unloader missing: red error notice shown at top
+            // Code Unloader not active: an optional, informational row. Never counted, never a gate.
             if (d.cu_missing === true) {
-                criticalCount++;
-                html += `<div class="cu-readiness-row is-critical"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Code Unloader not detected</strong><p>AI Assets Scanner works with <a href="https://wordpress.org/plugins/code-unloader/" target="_blank" rel="noopener">Code Unloader</a> to apply unload recommendations. Install and activate Code Unloader to enable Push and Sync.</p></div><span class="cu-readiness-badge">Action needed</span></div>`;
+                html += `<div class="cu-readiness-row is-info"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>Code Unloader not detected</strong><p>AI Assets Scanner works with <a href="https://wordpress.org/plugins/code-unloader/" target="_blank" rel="noopener">Code Unloader</a> to apply unload recommendations. Install and activate Code Unloader to enable Push and Sync.</p></div><span class="cu-readiness-badge">Optional</span></div>`;
             }
 
             hasSoftBlocks = Object.keys(d.soft_block || {}).length > 0;
@@ -964,7 +972,7 @@
             // Soft-block: full WP notice (user must acknowledge)
             Object.entries(d.soft_block || {}).forEach(([name, reason]) => {
                 const id = 'override-' + name.replace(/\s+/g, '-');
-                criticalCount++;
+                confirmCount++;
                 html += `<div class="cu-readiness-row is-critical"><span class="cu-readiness-icon" aria-hidden="true">!</span><div>
                     <strong>${esc(name)}</strong><p>${esc(reason)}</p>
                     <label><input type="checkbox" class="cu-soft-block-override" data-plugin="${esc(name)}" id="${esc(id)}" />
@@ -973,28 +981,28 @@
 
             // Soft-warn: full WP notice (informational)
             Object.entries(d.soft_warn || {}).forEach(([name, reason]) => {
-                warningCount++;
-                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>${esc(name)}</strong><p>${esc(reason)}</p></div><span class="cu-readiness-badge">Review</span></div>`;
+                tipCount++;
+                html += `<div class="cu-readiness-row is-tip"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>${esc(name)}</strong><p>${esc(reason)}</p></div><span class="cu-readiness-badge">Tip</span></div>`;
             });
 
             // Security-warn: warning notice
             Object.entries(d.security_warn || {}).forEach(([name, data]) => {
-                warningCount++;
-                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>${esc(name)}</strong><p>${esc(data.reason)}</p></div><span class="cu-readiness-badge">Review</span></div>`;
+                tipCount++;
+                html += `<div class="cu-readiness-row is-tip"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>${esc(name)}</strong><p>${esc(data.reason)}</p></div><span class="cu-readiness-badge">Tip</span></div>`;
             });
 
             // CDN detected: warning notice with deep-link to WAF bypass settings
             if (d.cdn_notice) {
                 // Capitalise the CDN slug for display (e.g. "cloudflare" → "Cloudflare")
                 const cdnName = esc(d.cdn_notice.name).replace(/^./, c => c.toUpperCase());
-                warningCount++;
-                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>CDN detected (${cdnName})</strong><p>If it rate-limits the scanner you may get incomplete results. Whoever manages it can allowlist the scanner; if that is you, <a href="${esc(d.cdn_notice.settings_url)}">open the Cloudflare WAF Bypass settings</a>.</p></div><span class="cu-readiness-badge">Review</span></div>`;
+                tipCount++;
+                html += `<div class="cu-readiness-row is-tip"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>CDN detected (${cdnName})</strong><p>If it rate-limits the scanner you may get incomplete results. Whoever manages it can allowlist the scanner; if that is you, <a href="${esc(d.cdn_notice.settings_url)}">open the Cloudflare WAF Bypass settings</a>.</p></div><span class="cu-readiness-badge">Tip</span></div>`;
             }
 
             // A1: last scan was rate-limited — attribution-branched pre-scan notice (supersedes cdn_notice for same CDN, server-side)
             if (d.last_scan_throttle) {
                 const t = d.last_scan_throttle;
-                warningCount++;
+                noteCount++;
                 if (t.kind === 'cdn') {
                     const tName = esc(t.name).replace(/^./, c => c.toUpperCase());
                     html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Your last scan was rate-limited by ${tName}</strong><p>Whoever manages it needs to allowlist the scanner; if that is you, <a href="${esc(t.settings_url)}">open the Cloudflare WAF Bypass settings</a>. If your origin also enforces a limit, an exemption alone will not be enough.</p></div><span class="cu-readiness-badge">Review</span></div>`;
@@ -1020,11 +1028,12 @@
             }
 
             warnings.innerHTML = html;
-            readinessStats = { critical: criticalCount, warnings: warningCount, bypasses: bypassCount };
+            readinessStats = { confirm: confirmCount, tips: tipCount, notes: noteCount, bypasses: bypassCount };
             const readinessState = document.getElementById('cu-readiness-state');
             if (readinessState) {
-                readinessState.textContent = criticalCount > 0 ? 'Action needed' : (warningCount > 0 ? 'Review warnings' : 'Ready');
-                readinessState.className = 'cu-readiness-state ' + (criticalCount > 0 ? 'is-critical' : (warningCount > 0 ? 'is-warning' : 'is-ready'));
+                // Red only for a real gate: a soft block the user must confirm.
+                readinessState.textContent = confirmCount > 0 ? 'Action needed' : 'Ready to scan';
+                readinessState.className = 'cu-readiness-state ' + (confirmCount > 0 ? 'is-critical' : 'is-ready');
             }
 
             if (hasSoftBlocks) {
@@ -5016,6 +5025,7 @@
                         isExternalUrl: isExternalUrl,
                         buildSummaryLine: buildSummaryLine, buildSummaryParts: buildSummaryParts,
                         buildSyncCopy: buildSyncCopy,
+                        setReadinessCompact: setReadinessCompact,
                         buildRefundLine: buildRefundLine, buildNextStepCopy: buildNextStepCopy,
                         // Seed the IIFE-scoped submitted-URL state so handleStatusUpdate's
                         // URL-fallback can be exercised without driving the full submit flow.

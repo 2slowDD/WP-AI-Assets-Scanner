@@ -62,7 +62,7 @@
                 <div>
                     <span class="cu-eyebrow">Pre-scan check</span>
                     <h2 id="cu-readiness-title">Scan readiness</h2>
-                    <p>AAS checked the plugins and services that can affect scan accuracy.</p>
+                    <p>Nothing here stops a scan unless a row says so. AAS sets up what it can automatically.</p>
                 </div>
                 <span class="cu-readiness-state" id="cu-readiness-state">Checking&hellip;</span>
             </div>

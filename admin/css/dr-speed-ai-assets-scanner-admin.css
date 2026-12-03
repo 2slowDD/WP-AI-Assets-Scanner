@@ -1307,6 +1307,11 @@
 #drspeed-aias-app .cu-readiness-row.is-critical { background: #fffafa; }
 #drspeed-aias-app .cu-readiness-row.is-critical .cu-readiness-icon,
 #drspeed-aias-app .cu-readiness-row.is-critical .cu-readiness-badge { background: var(--cu-danger-soft); color: #8f2022; }
+/* Neutral rows: optional (Code Unloader) and tips. No amber, no red. #455669 on #edf2f6 = 6.7:1. */
+#drspeed-aias-app .cu-readiness-row.is-info .cu-readiness-icon,
+#drspeed-aias-app .cu-readiness-row.is-tip .cu-readiness-icon { background: #edf2f6; color: #455669; }
+#drspeed-aias-app .cu-readiness-row.is-info .cu-readiness-badge { background: #edf2f6; color: #455669; }
+#drspeed-aias-app .cu-readiness-row.is-tip .cu-readiness-badge { background: #edf2f6; color: #455669; }
 #drspeed-aias-app .cu-readiness-summary {
     display: flex;
     align-items: center;
