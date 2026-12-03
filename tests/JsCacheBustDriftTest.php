@@ -153,7 +153,7 @@ final class JsCacheBustDriftTest extends TestCase {
 		// (re-pinned in place after the final review, unreleased).
 		'1.9.14' => 'a0d3ec803789626b694fa03e71f3d01df7822aa84a2df64ccaa870424baf62db',
 		// 1.9.15 — one-click Code Unloader install; calmer Scan readiness panel (unreleased; re-pin in place).
-		'1.9.15' => '7f42e74c1eeaa67d1dc8f2f5e3afefe35be40be6ec7b178bdfba899c7ba36cc4',
+		'1.9.15' => '7ac49f314a5580ae1fe62d3fd7bd3680c56e4b8feef2cabbf3c5c24210b02bdc',
 	);
 
 	/**

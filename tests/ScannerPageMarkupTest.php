@@ -358,4 +358,26 @@ class ScannerPageMarkupTest extends TestCase {
 		}
 		$this->assertGreaterThanOrEqual( 3, $hits, 'the rule scan went blind — no .cu-sync-push-busy rules found' );
 	}
+
+	/**
+	 * The Code Unloader install control keeps one status line (a live region) in the page and
+	 * only changes its text. A rule that hides it while it is empty takes it out of the
+	 * accessibility tree, and the first message then arrives with the node: not announced.
+	 */
+	public function test_no_css_rule_hides_the_cu_install_status_live_region(): void {
+		$css = file_get_contents( dirname( __DIR__ ) . '/admin/css/dr-speed-ai-assets-scanner-admin.css' );
+
+		$this->assertIsString( $css );
+		$css = (string) preg_replace( '#/\*.*?\*/#s', '', $css ); // comments may quote `display: none`
+		preg_match_all( '/([^{}]+)\{([^{}]*)\}/', $css, $rules, PREG_SET_ORDER );
+		$hits = 0;
+		foreach ( $rules as $rule ) {
+			if ( false === strpos( $rule[1], 'cu-cu-install-status' ) ) {
+				continue;
+			}
+			$hits++;
+			$this->assertDoesNotMatchRegularExpression( '/display\s*:\s*none|visibility\s*:\s*hidden/i', $rule[2], 'the rule for "' . trim( $rule[1] ) . '" hides the install status live region' );
+		}
+		$this->assertGreaterThanOrEqual( 2, $hits, 'the rule scan went blind — no .cu-cu-install-status rules found' );
+	}
 }

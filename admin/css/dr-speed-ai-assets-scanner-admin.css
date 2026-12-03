@@ -1318,7 +1318,9 @@
 #drspeed-aias-app .cu-cu-install-actions .button { max-width: 100%; height: auto; min-height: 30px; padding-top: 4px; padding-bottom: 4px; line-height: 1.4; white-space: normal; text-align: left; }
 #drspeed-aias-app .cu-cu-install-status,
 #drspeed-aias-app .cu-cu-install-help { margin: 6px 0 0; color: var(--cu-muted); overflow-wrap: anywhere; }
-#drspeed-aias-app .cu-cu-install-status:empty,
+/* The status line is a live region that stays in the page: an empty one takes no space but is
+   never display:none, or the first message would arrive with the node and go unannounced. */
+#drspeed-aias-app .cu-cu-install-status:empty { margin: 0; }
 #drspeed-aias-app .cu-cu-install-host:empty { display: none; }
 #drspeed-aias-app .cu-cu-install-host { margin: 10px 0; }
 #drspeed-aias-app .cu-readiness-summary {
