@@ -252,7 +252,15 @@ class ScannerAjax {
             error_log( '[AI Assets Scanner] detect_plugins last_scan_throttle: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging; detail withheld from the browser.
         }
 
-        wp_send_json_success( array_merge( $plugins, [ 'balance' => $balance ], $extra ) );
+        // 1.9.15: the same read-only checks Push and Sync run before they write, so the screen can
+        // offer them as soon as Code Unloader is active, without a page reload.
+        $pusher = new RulePusher();
+        $cu     = [
+            'can_push'            => $pusher->can_push(),
+            'has_active_cu_rules' => $pusher->has_active_cu_rules(),
+        ];
+
+        wp_send_json_success( array_merge( $plugins, [ 'balance' => $balance ], $extra, $cu ) );
     }
 
     public function discover_pages(): void {
