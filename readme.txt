@@ -160,8 +160,8 @@ Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/pri
 = 1.9.15 =
 * Added: Install and activate Code Unloader from the scanner screen in one click, with WordPress's own plugin installer (you need permission to install plugins). On WordPress 6.2–6.4 the last step is a link to the Plugins screen.
 * Added: The results screen offers Sync and Push as soon as Code Unloader is active — no rescan needed.
-* Added: Screen readers announce the install progress, and keyboard focus stays with the install control.
-* Changed: A calmer "before you scan" panel. Optional steps and tips are no longer counted as warnings; the badge reads "Ready to scan" unless something needs your confirmation.
+* Added: Screen readers announce the install progress and when Code Unloader is active, and keyboard focus stays with the install control.
+* Changed: A calmer "before you scan" panel. Optional steps and tips are no longer counted as warnings, rows that need your confirmation come first, and the badge reads "Ready to scan" unless something needs your confirmation.
 * Changed: Perfmatters, Asset CleanUp and NitroPack are bypassed automatically for the scan. You no longer need to switch them off first.
 * Changed: The Wordfence and Cloudflare tips no longer ask you to switch protection off before a scan.
 * Changed: Wordfence Login Security is no longer listed as a scan concern — it only protects your login page.
