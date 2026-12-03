@@ -303,3 +303,78 @@ test('the post-activate refresh keeps the URL table page and the Extra Time pick
   b.h.els['cu-url-next'].onclick();
   assert.strictEqual(checked(27), true, 'a new scan starts from the default picks');
 });
+
+// --- screen-reader announcements and keyboard focus ---
+
+const statusOf = (host) => host.querySelector('p.cu-cu-install-status');
+const statusCount = (host) => host.querySelectorAll('[role]').filter((n) => n.getAttribute('role') === 'status').length;
+// The harness has no focus model: a stubbed focus() records the element as document.activeElement.
+const focusable = (b, n) => { const doc = b.h.sandbox.document; n.focus = function () { doc.activeElement = this; }; return n; };
+
+test('each place keeps ONE status node from install click to pending to error; only its text changes', async () => {
+  const b = await boot({ detect: [P.missingAjax()], localStorage: { drspeed_aias_result: CACHED_RESULT } });
+  const row0 = statusOf(b.row());
+  const card0 = statusOf(b.card());
+  assert.ok(row0 && card0, 'both places have their status line before anything is said');
+  assert.strictEqual(row0.textContent, '');
+  assert.strictEqual(card0.textContent, '');
+
+  b.button().click();
+  assert.strictEqual(statusOf(b.row()), row0, 'the same node while pending (step 1)');
+  assert.strictEqual(statusOf(b.card()), card0, 'the same node while pending (step 4)');
+  assert.strictEqual(row0.textContent, 'Installing Code Unloader…');
+  assert.strictEqual(card0.textContent, 'Installing Code Unloader…');
+
+  b.updates.fail({ errorCode: 'download_failed', errorMessage: 'Download failed.' });
+  assert.strictEqual(statusOf(b.row()), row0, 'the same node after the error (step 1)');
+  assert.strictEqual(statusOf(b.card()), card0, 'the same node after the error (step 4)');
+  assert.strictEqual(row0.textContent, 'Install didn\'t finish. Download failed.');
+  assert.strictEqual(card0.textContent, 'Install didn\'t finish. Download failed.');
+  assert.strictEqual(row0.parentNode.parentNode, b.row(), 'still inside the Step 1 row');
+  assert.strictEqual(card0.parentNode, b.card(), 'still inside the Step 4 host');
+  assert.strictEqual(statusCount(b.row()), 1, 'exactly one status node in the Step 1 row');
+  assert.strictEqual(statusCount(b.card()), 1, 'exactly one status node in the Step 4 host');
+  // The visible order is unchanged: the controls first, the status line last.
+  assert.strictEqual(row0.parentNode.children[row0.parentNode.children.length - 1], row0);
+  assert.strictEqual(b.card().children[b.card().children.length - 1], card0);
+});
+
+test('when the control goes away, its status lines empty and the Step 4 area hides', async () => {
+  const b = await boot({ detect: [P.missingAjax(), P.active()], localStorage: { drspeed_aias_result: CACHED_RESULT } });
+  assert.strictEqual(b.card().hidden, false, 'shown while it holds the install button');
+  b.button().click(); b.updates.succeed(); b.tick(100); b.updates.succeed();
+  await b.settle();
+  assert.strictEqual(b.card().hidden, true);
+  assert.strictEqual(statusOf(b.card()).textContent, '');
+  assert.strictEqual(statusOf(b.row()).textContent, '');
+  assert.strictEqual(statusCount(b.row()), 1);
+  assert.strictEqual(statusCount(b.card()), 1);
+});
+
+['step1', 'step4'].forEach((where) => {
+  test(`while a step is pending, keyboard focus moves from the disabled button to the status line (${where})`, async () => {
+    const b = await boot({ detect: [P.missingAjax()], localStorage: { drspeed_aias_result: CACHED_RESULT } });
+    const doc = b.h.sandbox.document;
+    const host = where === 'step4' ? b.card() : b.row();
+    const status = focusable(b, statusOf(host));
+    const btn = b.button(where);
+    doc.activeElement = btn;
+    btn.click();
+    assert.strictEqual(b.button(where).disabled, true);
+    assert.strictEqual(doc.activeElement, status, 'focus stays inside the control');
+    b.updates.fail({ errorCode: 'download_failed', errorMessage: '' });
+    assert.strictEqual(doc.activeElement, status, 'and stays on the status line when the error is shown');
+  });
+});
+
+test('a re-draw does not move focus when it was outside the control', async () => {
+  const b = await boot({ detect: [P.missingAjax()], localStorage: { drspeed_aias_result: CACHED_RESULT } });
+  const doc = b.h.sandbox.document;
+  focusable(b, statusOf(b.row()));
+  focusable(b, statusOf(b.card()));
+  const elsewhere = b.h.els['cu-btn-sync'];
+  doc.activeElement = elsewhere;
+  b.button().click();
+  b.updates.fail({ errorCode: 'download_failed', errorMessage: '' });
+  assert.strictEqual(doc.activeElement, elsewhere);
+});

@@ -38,7 +38,12 @@ test('view B over AJAX: the activate button', async () => {
   assert.strictEqual(b.row().querySelector('strong').textContent, 'Apply results with Code Unloader (optional)');
   assert.strictEqual(b.button().className, 'button button-primary');
   assert.strictEqual(b.button().getAttribute('data-cu-install'), 'step1');
-  assert.strictEqual(b.row().querySelector('p.cu-cu-install-status').getAttribute('role'), 'status');
+  // The status line is one persistent live region per place, in the page before anything is said.
+  const status = b.row().querySelector('p.cu-cu-install-status');
+  assert.strictEqual(status.getAttribute('role'), 'status');
+  assert.strictEqual(status.getAttribute('aria-live'), 'polite');
+  assert.strictEqual(status.getAttribute('tabindex'), '-1');
+  assert.strictEqual(b.row().querySelectorAll('[role]').filter((n) => n.getAttribute('role') === 'status').length, 1);
 });
 
 test('view B on WordPress 6.2-6.4: core\'s activate link, in a new tab', async () => {

@@ -994,7 +994,14 @@
             watchdog: null, lockPoll: null,
         };
         var row = null;            // the Step 1 row element
+        var rowBody = null;        // its text column; kept across renders
         var step4 = null;          // last Step 4 context: { externalOnly, cuReady }
+        // One status line per place, created once and only ever updated through textContent.
+        // A live region that is re-created with its text already in it is not read out by
+        // screen readers; one that stays in the page and changes is.
+        var rowStatus = null;
+        var cardStatus = null;
+        var drawn = { step1: null, step4: null };   // the button or link controls() drew last, per place
 
         function hasFn( name ) {
             return !! window.wp && !! window.wp.updates && typeof window.wp.updates[ name ] === 'function';
@@ -1051,7 +1058,29 @@
             parent.appendChild( document.createTextNode( text.slice( i + NAME.length ) ) );
         }
 
-        function controls( parent, v, where ) {
+        function statusNode() {
+            var n = el( 'p', 'cu-cu-install-status' );
+            n.setAttribute( 'role', 'status' );
+            n.setAttribute( 'aria-live', 'polite' );
+            n.setAttribute( 'tabindex', '-1' );   // focus can rest here while the button is disabled
+            return n;
+        }
+
+        // Only a real change is written, so a re-draw does not repeat the announcement.
+        function setText( node, text ) {
+            if ( node.textContent !== text ) node.textContent = text;
+        }
+
+        // Empties `parent` except for `keep`, which stays in the page untouched.
+        function clearExcept( parent, keep ) {
+            var kids = Array.prototype.slice.call( parent.childNodes || parent.children || [] );
+            for ( var i = 0; i < kids.length; i++ ) {
+                if ( kids[ i ] !== keep ) kids[ i ].remove();
+            }
+        }
+
+        // Draws the button (or core's activate link) in front of `status`, then sets the status line.
+        function controls( parent, v, where, status ) {
             var wrap = el( 'p', 'cu-cu-install-actions' );
             var linkUrl = ( v === 'B' && st.pending === '' ) ? activateLink() : '';
             if ( linkUrl !== '' ) {
@@ -1061,9 +1090,10 @@
                 link.rel = 'noopener';
                 link.setAttribute( 'data-cu-install', where );
                 wrap.appendChild( link );
-                parent.appendChild( wrap );
-                parent.appendChild( el( 'p', 'cu-cu-install-help', COPY.finishHelp ) );
+                parent.insertBefore( wrap, status );
+                parent.insertBefore( el( 'p', 'cu-cu-install-help', COPY.finishHelp ), status );
                 st.linkShown = true;
+                drawn[ where ] = link;
             } else {
                 var btn = el( 'button', 'button button-primary', v === 'A' ? COPY.btnInstall : COPY.btnActivate );
                 btn.type = 'button';
@@ -1071,21 +1101,21 @@
                 btn.setAttribute( 'data-cu-install', where );
                 btn.addEventListener( 'click', v === 'A' ? onInstallClick : onActivateClick );
                 wrap.appendChild( btn );
-                parent.appendChild( wrap );
+                parent.insertBefore( wrap, status );
+                drawn[ where ] = btn;
             }
             var line = st.pending === 'install' ? COPY.installing
                 : ( st.pending === 'activate' ? COPY.activating : ( st.message + ( st.detail ? ' ' + st.detail : '' ) ) );
-            var status = el( 'p', 'cu-cu-install-status', line );
-            status.setAttribute( 'role', 'status' );
-            status.setAttribute( 'aria-live', 'polite' );
-            parent.appendChild( status );
+            setText( status, line );
         }
 
         function renderRow() {
             if ( ! row ) return;
             var v = view();
-            row.textContent = '';
+            clearExcept( row, rowBody );
+            clearExcept( rowBody, rowStatus );
             if ( ! st.known || ( v === 'D' && ! st.justActivated ) ) {
+                setText( rowStatus, '' );
                 row.style.display = 'none';
                 return;
             }
@@ -1094,15 +1124,13 @@
             row.className = 'cu-readiness-row ' + ( done ? 'is-ready' : 'is-info' );
             var icon = el( 'span', 'cu-readiness-icon', done ? '✓' : 'i' );
             icon.setAttribute( 'aria-hidden', 'true' );
-            var body = el( 'div' );
-            body.appendChild( el( 'strong', '', done ? COPY.doneTitle : COPY.rowTitle ) );
+            rowBody.insertBefore( el( 'strong', '', done ? COPY.doneTitle : COPY.rowTitle ), rowStatus );
             var text = el( 'p' );
             if ( done ) { text.textContent = COPY.doneText; } else { appendCopy( text, COPY.rowText ); }
-            body.appendChild( text );
-            if ( v === 'C' ) body.appendChild( el( 'p', '', COPY.rowAsk ) );
-            if ( v === 'A' || v === 'B' ) controls( body, v, 'step1' );
-            row.appendChild( icon );
-            row.appendChild( body );
+            rowBody.insertBefore( text, rowStatus );
+            if ( v === 'C' ) rowBody.insertBefore( el( 'p', '', COPY.rowAsk ), rowStatus );
+            if ( v === 'A' || v === 'B' ) { controls( rowBody, v, 'step1', rowStatus ); } else { setText( rowStatus, '' ); }
+            row.insertBefore( icon, rowBody );
             row.appendChild( el( 'span', 'cu-readiness-badge', done ? 'Ready' : 'Optional' ) );
         }
 
@@ -1116,40 +1144,74 @@
             link.hidden = !! step4.externalOnly || ! active;
         }
 
+        // The host holds the controls and the card's status line. It is shown only while it has a
+        // button or link; the status line stays in it either way.
         function renderCard() {
             renderSettingsLink();
             var host = document.getElementById( 'cu-cu-install-host' );
             if ( ! host ) return;
-            host.textContent = '';
+            if ( ! cardStatus ) cardStatus = statusNode();
+            if ( cardStatus.parentNode !== host ) host.appendChild( cardStatus );
+            clearExcept( host, cardStatus );
+            var drew = drawCard( host );
+            if ( ! drew ) setText( cardStatus, '' );
+            host.hidden = ! drew;
+        }
+
+        // Returns true when it drew the install / activate control.
+        function drawCard( host ) {
             // External-only results, and results where Push/Sync already work, keep the text
             // renderResultSidebar() wrote. So does everything before the first detect answer.
-            if ( ! st.known || ! step4 || step4.externalOnly || step4.cuReady ) return;
+            if ( ! st.known || ! step4 || step4.externalOnly || step4.cuReady ) return false;
             var title = document.getElementById( 'cu-cu-status-title' );
             var copy  = document.getElementById( 'cu-cu-status-copy' );
-            if ( ! title || ! copy ) return;
+            if ( ! title || ! copy ) return false;
             var v = view();
             copy.textContent = '';
             if ( v === 'D' ) {
                 title.textContent = COPY.cardManualTitle;
                 copy.textContent = COPY.cardManual;
-                return;
+                return false;
             }
             title.textContent = v === 'C' ? COPY.cardAskTitle : COPY.cardTitle;
             appendCopy( copy, v === 'C' ? COPY.cardAsk : ( v === 'A' ? COPY.cardInstall : COPY.cardActivate ) );
-            if ( v !== 'C' ) controls( host, v, 'step4' );
+            if ( v === 'C' ) return false;
+            controls( host, v, 'step4', cardStatus );
+            return true;
         }
 
         function render() {
-            // Re-drawing replaces the buttons; keep keyboard focus on the one the user was on.
+            // Re-drawing replaces the buttons. When keyboard focus was inside the control (on its
+            // button, link or status line), keep it there.
             var active = document.activeElement;
-            var where = ( active && typeof active.getAttribute === 'function' ) ? active.getAttribute( 'data-cu-install' ) : null;
+            var where = null;
+            if ( active && active === rowStatus ) where = 'step1';
+            else if ( active && active === cardStatus ) where = 'step4';
+            else if ( active && typeof active.getAttribute === 'function' ) where = active.getAttribute( 'data-cu-install' );
             st.linkShown = false;
+            drawn.step1 = null;
+            drawn.step4 = null;
             renderRow();
             renderCard();
-            if ( where ) {
-                var again = document.querySelector( '[data-cu-install="' + where + '"]' );
-                if ( again && typeof again.focus === 'function' ) again.focus();
-            }
+            if ( where === 'step1' || where === 'step4' ) keepFocus( where, active );
+        }
+
+        // Back to the new button or link; while it is disabled (a step is pending) or gone, to the
+        // status line, else to the place itself — never out to the page.
+        function keepFocus( where, was ) {
+            var status = where === 'step4' ? cardStatus : rowStatus;
+            var shows = !! status && status.textContent !== '';
+            if ( was === status && shows ) return;   // the same node, still on screen: focus never left
+            var ctl = drawn[ where ];
+            var target = ( ctl && ! ctl.disabled ) ? ctl : ( shows ? status : placeOf( where ) );
+            if ( target && typeof target.focus === 'function' ) target.focus();
+        }
+
+        function placeOf( where ) {
+            var n = where === 'step1' ? row
+                : ( cardStatus && cardStatus.parentNode ? cardStatus.parentNode.parentNode : null );   // the Step 4 card
+            if ( n && typeof n.getAttribute === 'function' && n.getAttribute( 'tabindex' ) === null ) n.setAttribute( 'tabindex', '-1' );
+            return n;
         }
 
         // --- the pending-step guard ---
@@ -1331,6 +1393,10 @@
             if ( row || ! container ) return;
             row = el( 'div', 'cu-readiness-row' );
             row.style.display = 'none';
+            rowBody = el( 'div' );
+            rowStatus = statusNode();
+            rowBody.appendChild( rowStatus );
+            row.appendChild( rowBody );
             container.insertBefore( row, container.firstChild || null );
         }
 
