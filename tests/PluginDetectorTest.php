@@ -5,6 +5,9 @@ namespace DrSpeedAIAS\Tests;
 use DrSpeedAIAS\Scanner\PluginDetector;
 use WP_Mock;
 use WP_Mock\Tools\TestCase;
+use DrSpeedAIAS\Tests\Support\CuStateStubs;
+
+require_once __DIR__ . '/Support/CuStateStubs.php';
 
 class PluginDetectorTest extends TestCase {
     public function setUp(): void {
@@ -17,6 +20,7 @@ class PluginDetectorTest extends TestCase {
         // this file runs in isolation; in a full-suite run an earlier test file
         // happens to define the namespaced function first, which masked it.
         WP_Mock::userFunction( 'get_option' )->andReturnUsing( fn( $k, $default = false ) => $default );
+        CuStateStubs::defaults();
     }
     public function tearDown(): void { WP_Mock::tearDown(); parent::tearDown(); }
 
@@ -50,13 +54,48 @@ class PluginDetectorTest extends TestCase {
         $this->assertArrayNotHasKey( 'LiteSpeed Cache', $result['soft_block'] );
     }
 
-    public function test_detects_nitropack_as_soft_block(): void {
+    public function test_detects_nitropack_as_auto_bypass(): void {
         WP_Mock::userFunction( 'is_plugin_active' )
-            ->with( 'nitropack/nitropack.php' )->andReturn( true );
+            ->with( 'nitropack/main.php' )->andReturn( true );
         WP_Mock::userFunction( 'is_plugin_active' )->andReturn( false );
 
         $result = ( new PluginDetector() )->detect();
-        $this->assertArrayHasKey( 'NitroPack', $result['soft_block'] );
+        $this->assertSame( [ 'nonitro' ], $result['auto_bypass']['nitropack'] );
+        $this->assertArrayNotHasKey( 'NitroPack', $result['soft_block'] );
+    }
+
+    public function test_detects_swift_performance_lite_by_its_real_main_file(): void {
+        WP_Mock::userFunction( 'is_plugin_active' )
+            ->andReturnUsing( fn( $f ) => $f === 'swift-performance-lite/performance.php' );
+
+        $result = ( new PluginDetector() )->detect();
+        $this->assertArrayHasKey( 'Swift Performance', $result['soft_block'] );
+    }
+
+    /** @return array<string,array{string}> */
+    public function asset_cleanup_main_files(): array {
+        return [
+            'lite' => [ 'wp-asset-clean-up/wpacu.php' ],
+            'pro'  => [ 'wp-asset-clean-up-pro/wpacu.php' ],
+        ];
+    }
+
+    /** @dataProvider asset_cleanup_main_files */
+    public function test_detects_asset_cleanup_by_its_real_main_file( string $main_file ): void {
+        WP_Mock::userFunction( 'is_plugin_active' )
+            ->andReturnUsing( fn( $f ) => $f === $main_file );
+
+        $result = ( new PluginDetector() )->detect();
+        $this->assertSame( [ 'wpacu_no_load' ], $result['auto_bypass'][ explode( '/', $main_file )[0] ] ?? null );
+        $this->assertArrayNotHasKey( 'Asset CleanUp', $result['soft_warn'] );
+    }
+
+    public function test_detects_scripts_to_footer_by_its_real_main_file(): void {
+        WP_Mock::userFunction( 'is_plugin_active' )
+            ->andReturnUsing( fn( $f ) => $f === 'scripts-to-footerphp/scripts-to-footer.php' );
+
+        $result = ( new PluginDetector() )->detect();
+        $this->assertArrayHasKey( 'Scripts to Footer', $result['soft_warn'] );
     }
 
     public function test_detects_flying_scripts_as_soft_block(): void {
@@ -68,13 +107,14 @@ class PluginDetectorTest extends TestCase {
         $this->assertArrayHasKey( 'Flying Scripts', $result['soft_block'] );
     }
 
-    public function test_detects_perfmatters_as_soft_warn(): void {
+    public function test_detects_perfmatters_as_auto_bypass(): void {
         WP_Mock::userFunction( 'is_plugin_active' )
             ->with( 'perfmatters/perfmatters.php' )->andReturn( true );
         WP_Mock::userFunction( 'is_plugin_active' )->andReturn( false );
 
         $result = ( new PluginDetector() )->detect();
-        $this->assertArrayHasKey( 'Perfmatters', $result['soft_warn'] );
+        $this->assertSame( [ 'perfmattersoff' ], $result['auto_bypass']['perfmatters'] );
+        $this->assertArrayNotHasKey( 'Perfmatters', $result['soft_warn'] );
     }
 
     public function test_detects_code_unloader_version(): void {
@@ -131,16 +171,17 @@ class PluginDetectorTest extends TestCase {
         $this->assertArrayHasKey( 'settings_url', $result['security_warn']['Wordfence'] );
     }
 
-    public function test_detects_wordfence_login_security_as_security_warn(): void {
+    public function test_wordfence_login_security_is_not_a_scan_concern(): void {
         WP_Mock::userFunction( 'is_plugin_active' )
             ->with( 'wordfence-login-security/wordfence-login-security.php' )->andReturn( true );
         WP_Mock::userFunction( 'is_plugin_active' )->andReturn( false );
+        // Stubbed so a re-added entry fails on the assertion below, not on an undefined function.
         WP_Mock::userFunction( 'admin_url' )
-            ->with( 'admin.php?page=drspeed-aias-settings' )
             ->andReturn( 'http://example.com/wp-admin/admin.php?page=drspeed-aias-settings' );
+        CuStateStubs::defaults();
 
         $result = ( new PluginDetector() )->detect();
-        $this->assertArrayHasKey( 'Wordfence Login Security', $result['security_warn'] );
+        $this->assertSame( [], $result['security_warn'], 'it guards logins only; it never blocks a page scan' );
     }
 
     public function test_detects_cloudflare_plugin_as_security_warn_with_anchor(): void {

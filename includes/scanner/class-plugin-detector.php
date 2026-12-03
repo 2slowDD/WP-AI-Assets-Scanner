@@ -13,36 +13,36 @@ class PluginDetector {
         // its page cache (see the OPTIMIZERS entry). Moved here from SOFT_BLOCK in
         // 1.7.78b — no manual disable needed.
         'swis-performance/swis-performance.php' => [ 'SWIS Performance', [ 'swis_disable=1' ] ],
+        // Each of these stands down for a request that carries its own "off" parameter
+        // (the bypass_query of its OPTIMIZERS entry), so no manual step is needed before
+        // a scan. The Pro edition of Asset CleanUp is assumed to honor the free edition's
+        // parameter (not verified against Pro).
+        'perfmatters/perfmatters.php'     => [ 'Perfmatters',   [ 'perfmattersoff' ] ],
+        'wp-asset-clean-up/wpacu.php'     => [ 'Asset CleanUp', [ 'wpacu_no_load' ] ],
+        'wp-asset-clean-up-pro/wpacu.php' => [ 'Asset CleanUp', [ 'wpacu_no_load' ] ],
+        'nitropack/main.php'              => [ 'NitroPack',     [ 'nonitro' ] ],
     ];
 
     private const SOFT_BLOCK = [
-        'nitropack/nitropack.php'                                    => [ 'NitroPack',       'Delays JS loading and strips CSS server-side. Disable optimization features before scanning.' ],
         'hummingbird-performance/wp-hummingbird.php'                 => [ 'Hummingbird',     'Asset optimization active. Disable before scanning.' ],
         'w3-total-cache/w3-total-cache.php'                          => [ 'W3 Total Cache',  'Minification may be active. Disable JS/CSS minification before scanning.' ],
-        'swift-performance-lite/swift-performance-lite.php'          => [ 'Swift Performance', 'Asset optimization active. Disable before scanning.' ],
+        'swift-performance-lite/performance.php'                     => [ 'Swift Performance', 'Asset optimization active. Disable before scanning.' ],
         'flying-scripts/flying-scripts.php'                          => [ 'Flying Scripts',  'Delays network fetch of scripts until user interaction — passive scan will miss those scripts, producing incorrect Safe rules.' ],
     ];
 
     private const SOFT_WARN = [
-        'perfmatters/perfmatters.php'             => [ 'Perfmatters',        'May have dequeued assets already. Scan results may be incomplete.' ],
-        'asset-cleanup/asset-cleanup.php'         => [ 'AssetsCleanUp',      'May have dequeued assets already. Scan results may be incomplete.' ],
-        'scripts-to-footer/scripts-to-footer.php' => [ 'Scripts to Footer',  'Moves scripts — scan still works but results may be incomplete.' ],
+        'scripts-to-footerphp/scripts-to-footer.php' => [ 'Scripts to Footer',  'Moves scripts — scan still works but results may be incomplete.' ],
     ];
 
     private const SECURITY_WARN = [
         'wordfence/wordfence.php' => [
             'Wordfence',
-            'Rate limiting or WAF may block the scanner. Temporarily disable rate limiting before scanning.',
-            null,
-        ],
-        'wordfence-login-security/wordfence-login-security.php' => [
-            'Wordfence Login Security',
-            'Rate limiting may block the scanner. Temporarily disable before scanning.',
+            'Wordfence can block some scan requests. If it does, the results screen lists those pages. Pages that give no results use no credits, unless you cancel the scan mid scan.',
             null,
         ],
         'cloudflare/cloudflare.php' => [
             'Cloudflare',
-            'Bot Fight Mode or WAF rules may block the scanner. Set up a permanent bypass rule, or temporarily disable bot protection before scanning.',
+            "Cloudflare's WAF or bot protection can block the scanner. Settings shows how to add a one-time Cloudflare rule that lets it through. If a scan is still blocked, AAS tells you afterwards. Pages that give no results use no credits, unless you cancel the scan mid scan.",
             'cu-cloudflare-waf-bypass',
         ],
     ];
@@ -131,7 +131,9 @@ class PluginDetector {
     // '8': the WPFC wpfc-minified head marker (FU-WPFC-DETECTION-HIT-ONLY-MARKER) —
     // without the bump, a host with a positive verdict cached pre-upgrade would not
     // see the new marker for up to 24h (positive_cache_ttl).
-    private const SIGNATURE_SCHEMA_VERSION = '8';
+    // '9': the Asset CleanUp entry is keyed by its real main file (and its Pro edition added);
+    // a verdict cached before the upgrade carries the old key for up to 24h without the bump.
+    private const SIGNATURE_SCHEMA_VERSION = '9';
 
     /**
      * Rev-2 C1 — injectable-override seams for detector dependencies.
@@ -224,7 +226,14 @@ class PluginDetector {
             'target_body_markers' => ['nitrocdn.com', 'data-nitro'],
             'target_body_pattern' => '/\bnitro(?:pack|cdn)\b/i',
         ],
-        'asset-cleanup/asset-cleanup.php' => [
+        'wp-asset-clean-up/wpacu.php' => [
+            'name' => 'Asset CleanUp', 'class' => 'A', 'bypass_query' => 'wpacu_no_load',
+            'disable_method' => null, 'warning' => null,
+            'target_headers' => [],
+            'target_body_markers' => ['/wp-content/plugins/wp-asset-clean-up/', 'data-wpacu'],
+            'target_body_pattern' => '/\bwpacu\b|\basset[- _]?clean[- _]?up\b/i',
+        ],
+        'wp-asset-clean-up-pro/wpacu.php' => [
             'name' => 'Asset CleanUp', 'class' => 'A', 'bypass_query' => 'wpacu_no_load',
             'disable_method' => null, 'warning' => null,
             'target_headers' => [],
@@ -474,7 +483,9 @@ class PluginDetector {
         //
         // NB \DrSpeedAIAS\Settings is fully qualified on purpose — this file is in
         // namespace DrSpeedAIAS\Scanner and does not import it.
-        if ( ! is_plugin_active( self::CU_PLUGIN ) ) {
+        $cu_active = is_plugin_active( self::CU_PLUGIN );
+        [ $result['cu_state'], $result['cu_actions'] ] = self::cu_install_state( $cu_active );
+        if ( ! $cu_active ) {
             $result['cu_missing'] = true;
         } elseif ( ! ( new \DrSpeedAIAS\Settings() )->get_omit_cu_bypass() ) {
             $data    = get_plugin_data( \WP_PLUGIN_DIR . '/' . self::CU_PLUGIN );
@@ -488,6 +499,53 @@ class PluginDetector {
         }
 
         return $result;
+    }
+
+    /**
+     * Code Unloader's install state, and what the current user may do about it from the
+     * scanner screen. Read-only. Also runs without a user (the scheduled re-send of a queued
+     * scan calls detect()): current_user_can() is false there, so it stops after one read.
+     *
+     * - state: 'active' | 'inactive' (installed, not active) | 'missing'.
+     * - activate_via: 'ajax' from WordPress 6.5 (core's activate action), 'link' on an older
+     *   single site (core's own activate link), '' when this user cannot activate it, or on an
+     *   older multisite (no network-wide activation through a link).
+     * - install: only for a user who can also activate — nobody is left with an installed
+     *   plugin they cannot switch on. Core maps install_plugins to "no" under
+     *   DISALLOW_FILE_MODS and for a multisite user who is not a super admin.
+     * - activate_url: only for 'link'. Unescaped on purpose: it travels in a JSON payload and
+     *   the script validates it before using it. wp_nonce_url() would HTML-escape it.
+     *
+     * @return array{0:string,1:array{install:bool,activate_via:string,activate_url:string}}
+     */
+    private static function cu_install_state( bool $active ): array {
+        self::load_plugin_api();
+        $actions = [ 'install' => false, 'activate_via' => '', 'activate_url' => '' ];
+        if ( $active ) {
+            return [ 'active', $actions ];
+        }
+
+        $state = array_key_exists( self::CU_PLUGIN, get_plugins() ) ? 'inactive' : 'missing';
+        if ( ! current_user_can( 'activate_plugin', self::CU_PLUGIN ) ) {
+            return [ $state, $actions ];
+        }
+
+        if ( version_compare( (string) get_bloginfo( 'version' ), '6.5', '>=' ) ) {
+            $actions['activate_via'] = 'ajax';
+        } elseif ( ! is_multisite() ) {
+            $actions['activate_via'] = 'link';
+            $actions['activate_url'] = add_query_arg(
+                [
+                    'action'   => 'activate',
+                    'plugin'   => rawurlencode( self::CU_PLUGIN ),
+                    '_wpnonce' => wp_create_nonce( 'activate-plugin_' . self::CU_PLUGIN ),
+                ],
+                admin_url( 'plugins.php' )
+            );
+        }
+
+        $actions['install'] = 'missing' === $state && '' !== $actions['activate_via'] && current_user_can( 'install_plugins' );
+        return [ $state, $actions ];
     }
 
     /**
@@ -523,7 +581,8 @@ class PluginDetector {
             'litespeed-cache/litespeed-cache.php'        => 'litespeed',
             'autoptimize/autoptimize.php'                => 'autoptimize',
             'nitropack/main.php'                         => 'nitropack',
-            'asset-cleanup/asset-cleanup.php'            => 'asset_cleanup',
+            'wp-asset-clean-up/wpacu.php'                => 'asset_cleanup',
+            'wp-asset-clean-up-pro/wpacu.php'            => 'asset_cleanup',
             'wp-fastest-cache/wpFastestCache.php'        => 'wp_fastest_cache',
             'w3-total-cache/w3-total-cache.php'          => 'w3tc',
             'breeze/breeze.php'                          => 'breeze',

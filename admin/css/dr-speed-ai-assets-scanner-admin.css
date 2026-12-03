@@ -1287,6 +1287,8 @@
     border-bottom: 1px solid #edf1f5;
 }
 #drspeed-aias-app .cu-readiness-row:last-child { border-bottom: 0; }
+/* A hidden row last in the panel (the Code Unloader row while it has nothing to show): the row before it is the last one on screen. */
+#drspeed-aias-app .cu-readiness-row:has(+ .cu-readiness-row[hidden]:last-child) { border-bottom: 0; }
 #drspeed-aias-app .cu-readiness-row p { margin: 3px 0 0; color: var(--cu-muted); }
 #drspeed-aias-app .cu-readiness-row label { display: block; margin-top: 8px; font-weight: 600; }
 #drspeed-aias-app .cu-readiness-icon {
@@ -1307,6 +1309,22 @@
 #drspeed-aias-app .cu-readiness-row.is-critical { background: #fffafa; }
 #drspeed-aias-app .cu-readiness-row.is-critical .cu-readiness-icon,
 #drspeed-aias-app .cu-readiness-row.is-critical .cu-readiness-badge { background: var(--cu-danger-soft); color: #8f2022; }
+/* Neutral rows: optional (Code Unloader) and tips. No amber, no red. #455669 on #edf2f6 = 6.7:1. */
+#drspeed-aias-app .cu-readiness-row.is-info .cu-readiness-icon,
+#drspeed-aias-app .cu-readiness-row.is-tip .cu-readiness-icon { background: #edf2f6; color: #455669; }
+#drspeed-aias-app .cu-readiness-row.is-info .cu-readiness-badge { background: #edf2f6; color: #455669; }
+#drspeed-aias-app .cu-readiness-row.is-tip .cu-readiness-badge { background: #edf2f6; color: #455669; }
+/* One-click Code Unloader control (Step 1 row and Step 4 status card). The label is long:
+   let it wrap instead of pushing the card wider than a phone screen. */
+#drspeed-aias-app .cu-cu-install-actions { margin: 10px 0 0; }
+#drspeed-aias-app .cu-cu-install-actions .button { max-width: 100%; height: auto; min-height: 30px; padding-top: 4px; padding-bottom: 4px; line-height: 1.4; white-space: normal; text-align: left; }
+#drspeed-aias-app .cu-cu-install-status,
+#drspeed-aias-app .cu-cu-install-help { margin: 6px 0 0; color: var(--cu-muted); overflow-wrap: anywhere; }
+/* The status line is a live region that stays in the page: an empty one takes no space but is
+   never display:none, or the first message would arrive with the node and go unannounced. */
+#drspeed-aias-app .cu-cu-install-status:empty { margin: 0; }
+#drspeed-aias-app .cu-cu-install-host:empty { display: none; }
+#drspeed-aias-app .cu-cu-install-host { margin: 10px 0; }
 #drspeed-aias-app .cu-readiness-summary {
     display: flex;
     align-items: center;
@@ -1317,10 +1335,8 @@
     color: #405066;
     font-weight: 600;
 }
-#drspeed-aias-app .cu-readiness-card.is-compact #cu-plugin-warnings,
-#drspeed-aias-app .cu-readiness-card.is-compact #cu-bot-notice { display: none !important; }
+#drspeed-aias-app .cu-readiness-card.is-compact #cu-plugin-warnings { display: none !important; }
 #drspeed-aias-app .cu-readiness-card:not(.is-compact) .cu-readiness-summary { display: none; }
-#drspeed-aias-app #cu-bot-notice { margin: 12px 22px 18px; }
 
 #drspeed-aias-app .cu-discovery-card { padding: 22px; }
 #drspeed-aias-app .cu-discover-row {

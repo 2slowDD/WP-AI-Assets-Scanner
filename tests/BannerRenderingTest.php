@@ -479,4 +479,35 @@ class BannerRenderingTest extends TestCase {
 		// An unrecognised errored kind (future worker enum member) reads as "unknown".
 		$this->assertSame( '1 page couldn\'t be finished. Re-scan it later.', DRSPEED_AIAS_Broken_Banner::compose_body( $this->base( [ 'pages_errored' => [ 'count' => 1, 'reasons' => [ 'kind_from_the_future' => 1 ] ] ] ), $map ) );
 	}
+
+	// -------------------------------------------------------------------------
+	// "Pages with no results weren't charged." (PHP twin of the live JS banner)
+	// -------------------------------------------------------------------------
+
+	public function no_charge_cases(): array {
+		return [
+			'finished scan, a listed page shows 0 credits' => [ [ 'zero_credit_listed' => true ], true ],
+			'finished scan, terminal source empty'         => [ [ 'zero_credit_listed' => true, 'terminal_source' => '' ], true ],
+			'failed scan, a listed page shows 0 credits'   => [ [ 'zero_credit_listed' => true, 'terminal_source' => 'failed' ], true ],
+			'every listed page was charged'                => [ [ 'zero_credit_listed' => false ], false ],
+			'fact absent (older caller)'                   => [ [], false ],
+			'fact not a boolean'                           => [ [ 'zero_credit_listed' => 1 ], false ],
+			'cancelled by the user'                        => [ [ 'zero_credit_listed' => true, 'terminal_source' => 'user_cancel' ], false ],
+		];
+	}
+
+	/** @dataProvider no_charge_cases */
+	public function test_no_charge_sentence_follows_the_same_rule_as_the_js_banner( array $extra, bool $expected ): void {
+		$this->stub_render_helpers();
+
+		$html = DRSPEED_AIAS_Broken_Banner::render( array_merge( [
+			'scan_id'         => 'abc',
+			'pages_blocked'   => [ 'desktop' => 1, 'mobile' => 1 ],
+			'blocked_reasons' => [ 'tier1_http_4xx' => 2 ],
+			'total_pages'     => 3,
+		], $extra ) );
+
+		$this->assertStringContainsString( 'site denial (4xx)', $html, 'the banner rendered (non-vacuity)' );
+		$this->assertSame( $expected, false !== strpos( $html, "Pages with no results weren't charged." ) );
+	}
 }

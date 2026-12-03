@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    const SCANNER_JS_VERSION = '1.0.11.23';
+    const SCANNER_JS_VERSION = '1.0.11.24';
     console.log( '[AI Assets Scanner] scanner.js v' + SCANNER_JS_VERSION + ' loaded' );
 
     const ajax    = drspeedAias.ajaxUrl;
@@ -901,7 +901,19 @@
 
     // --- Step 1: Plugin detection ---
 
-    let readinessStats = { critical: 0, warnings: 0, bypasses: 0 };
+    let readinessStats = { confirm: 0, tips: 0, notes: 0, bypasses: 0 };
+
+    // Up to four parts joined by " · "; a part whose count is 0 is left out. The Code Unloader
+    // row is informational and is never counted. Nothing to say reads "Ready to scan".
+    function drspeedAiasReadinessSummaryText( s ) {
+        const parts = [];
+        const add = function ( n, one, many ) { if ( n > 0 ) parts.push( n === 1 ? one : n + ' ' + many ); };
+        add( s.bypasses, '1 automatic bypass', 'automatic bypasses' );
+        add( s.confirm, '1 item to confirm', 'items to confirm' );
+        add( s.tips, '1 tip', 'tips' );
+        add( s.notes, '1 note from your last scan', 'notes from your last scan' );
+        return parts.length ? parts.join( ' · ' ) : 'Ready to scan';
+    }
 
     function renderReadinessSummary() {
         const summary = document.getElementById('cu-readiness-summary');
@@ -909,11 +921,7 @@
         summary.innerHTML = '';
 
         const copy = document.createElement('span');
-        const bypassCopy = readinessStats.bypasses > 0
-            ? readinessStats.bypasses + ' automatic ' + (readinessStats.bypasses === 1 ? 'bypass' : 'bypasses')
-            : 'No automatic bypasses';
-        const warningCopy = readinessStats.warnings + readinessStats.critical;
-        copy.textContent = bypassCopy + ' · ' + warningCopy + ' ' + (warningCopy === 1 ? 'warning' : 'warnings');
+        copy.textContent = drspeedAiasReadinessSummaryText( readinessStats );
 
         const button = document.createElement('button');
         button.type = 'button';
@@ -938,6 +946,549 @@
         if (compact) renderReadinessSummary();
     }
 
+    // --- Code Unloader: one-click install / activate (1.9.15) -------------------------------
+    // One state machine, drawn in two places: the Step 1 readiness row and the Step 4 status
+    // card. It drives WordPress's own installer (wp.updates) and listens to the events core
+    // fires on `document` through jQuery. Every text goes in as a text node; nothing in this
+    // block writes markup. The slug is a constant: core downloads only from WordPress.org.
+    var drspeedAiasCuInstall = ( function () {
+        var SLUG = 'code-unloader';
+        var PLUGIN = 'code-unloader/code-unloader.php';
+        var NAME = 'Code Unloader';
+        var ORG_URL = 'https://wordpress.org/plugins/code-unloader/';
+        var NS = '.drspeedAiasCuInstall';
+        var WATCHDOG_MS = 120000;
+        var COPY = {
+            rowTitle: 'Apply results with Code Unloader (optional)',
+            rowText: 'Code Unloader is our own free companion plugin. It\'s lightweight and does one thing: it unloads the files you choose, on the pages you choose. You can scan without it and add it later.',
+            rowAsk: 'Install and activate it from WordPress\'s Plugins screen, or ask a site administrator to do it.',
+            doneTitle: 'Code Unloader is active',
+            doneText: 'Push and Sync are ready when your scan finishes.',
+            cardTitle: 'Apply these rules in one click',
+            cardInstall: 'Install Code Unloader, our free, lightweight companion plugin, to use Sync and Push. Or download the JSON file and import it yourself.',
+            cardActivate: 'Activate Code Unloader, our free, lightweight companion plugin, to use Sync and Push. Or download the JSON file and import it yourself.',
+            cardAskTitle: 'Apply these rules with Code Unloader',
+            cardAsk: 'Code Unloader is our free, lightweight companion plugin. Install and activate it from WordPress\'s Plugins screen (or ask a site administrator), or download the JSON file and import it yourself.',
+            cardManualTitle: 'Manual import available',
+            cardManual: 'Download the JSON file to apply these recommendations manually.',
+            btnInstall: 'Install and activate Code Unloader',
+            btnActivate: 'Activate Code Unloader',
+            installing: 'Installing Code Unloader…',
+            activating: 'Activating…',
+            finish: 'Finish: activate Code Unloader',
+            finishHelp: 'This opens WordPress\'s Plugins screen in a new tab and activates Code Unloader there. Come back to this tab — it updates by itself.',
+            alreadyHere: 'Code Unloader is already on this site.',
+            installFailed: 'Install didn\'t finish.',
+            activateFailed: 'Activation didn\'t finish.',
+        };
+
+        var st = {
+            known: false,          // a detect answer has arrived
+            cuState: 'active',     // 'active' | 'inactive' | 'missing'
+            actions: {},           // cu_actions from the server
+            pending: '',           // '' | 'install' | 'activate'
+            installed: false,      // this page view finished an install (the link then reads "Finish: …")
+            message: '', detail: '',
+            justActivated: false,  // became active during this page view → the green success row
+            started: false,        // the user started a step here (a click); its success is announced once
+            refreshing: false, listening: false, linkShown: false,
+            watchdog: null, lockPoll: null,
+        };
+        var row = null;            // the Step 1 row element
+        var rowBody = null;        // its text column; kept across renders
+        var step4 = null;          // last Step 4 context: { externalOnly, cuReady }
+        // One status line per place, created once and only ever updated through textContent.
+        // A live region that is re-created with its text already in it is not read out by
+        // screen readers; one that stays in the page and changes is.
+        var rowStatus = null;
+        var cardStatus = null;
+        var drawn = { step1: null, step4: null };   // the button or link controls() drew last, per place
+        var dialogPlace = null;    // the place whose install click may have opened core's credentials dialog
+
+        function hasFn( name ) {
+            return !! window.wp && !! window.wp.updates && typeof window.wp.updates[ name ] === 'function';
+        }
+
+        // The only URL this control ever puts in an href. Built by the server, but checked here:
+        // same origin, core's plugins.php, the activate action, this plugin, a nonce present.
+        // An HTML-escaped URL ("&amp;") fails the parameter checks.
+        function safeActivateUrl( raw ) {
+            try {
+                var u = new URL( String( raw || '' ) );
+                if ( u.origin !== window.location.origin ) return '';
+                if ( ! /\/plugins\.php$/.test( u.pathname ) ) return '';
+                if ( u.searchParams.get( 'action' ) !== 'activate' ) return '';
+                if ( u.searchParams.get( 'plugin' ) !== PLUGIN ) return '';
+                if ( ! u.searchParams.get( '_wpnonce' ) ) return '';
+                return u.href;
+            } catch ( _e ) {
+                return '';
+            }
+        }
+
+        function activateLink() {
+            return st.actions.activate_via === 'link' ? safeActivateUrl( st.actions.activate_url ) : '';
+        }
+
+        // 'A' install · 'B' activate · 'C' ask · 'D' active
+        function view() {
+            if ( st.cuState === 'active' ) return 'D';
+            if ( typeof window.jQuery !== 'function' ) return 'C';
+            var canActivate = ( st.actions.activate_via === 'ajax' && hasFn( 'activatePlugin' ) ) || activateLink() !== '';
+            if ( st.cuState === 'missing' && st.actions.install === true && hasFn( 'installPlugin' ) && canActivate ) return 'A';
+            if ( st.cuState === 'inactive' && canActivate ) return 'B';
+            return 'C';
+        }
+
+        function el( tag, className, text ) {
+            var n = document.createElement( tag );
+            if ( className ) n.className = className;
+            if ( text !== undefined ) n.textContent = text;
+            return n;
+        }
+
+        // Text with its first "Code Unloader" as the WordPress.org link (the fallback in every state).
+        function appendCopy( parent, text ) {
+            var i = text.indexOf( NAME );
+            if ( i === -1 ) { parent.appendChild( document.createTextNode( text ) ); return; }
+            if ( i > 0 ) parent.appendChild( document.createTextNode( text.slice( 0, i ) ) );
+            var a = el( 'a', '', NAME );
+            a.href = ORG_URL;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            parent.appendChild( a );
+            parent.appendChild( document.createTextNode( text.slice( i + NAME.length ) ) );
+        }
+
+        function statusNode() {
+            var n = el( 'p', 'cu-cu-install-status' );
+            n.setAttribute( 'role', 'status' );
+            n.setAttribute( 'aria-live', 'polite' );
+            n.setAttribute( 'tabindex', '-1' );   // focus can rest here while the button is disabled
+            return n;
+        }
+
+        // Only a real change is written, so a re-draw does not repeat the announcement.
+        function setText( node, text ) {
+            if ( node.textContent !== text ) node.textContent = text;
+        }
+
+        // Empties `parent` except for `keep`, which stays in the page untouched.
+        function clearExcept( parent, keep ) {
+            var kids = Array.prototype.slice.call( parent.childNodes || parent.children || [] );
+            for ( var i = 0; i < kids.length; i++ ) {
+                if ( kids[ i ] !== keep ) kids[ i ].remove();
+            }
+        }
+
+        // Draws the button (or core's activate link) in front of `status`, then sets the status line.
+        function controls( parent, v, where, status ) {
+            var wrap = el( 'p', 'cu-cu-install-actions' );
+            var linkUrl = ( v === 'B' && st.pending === '' ) ? activateLink() : '';
+            if ( linkUrl !== '' ) {
+                var link = el( 'a', 'button button-primary', st.installed ? COPY.finish : COPY.btnActivate );
+                link.href = linkUrl;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.setAttribute( 'data-cu-install', where );
+                link.addEventListener( 'click', function () { st.started = true; } );
+                wrap.appendChild( link );
+                parent.insertBefore( wrap, status );
+                parent.insertBefore( el( 'p', 'cu-cu-install-help', COPY.finishHelp ), status );
+                st.linkShown = true;
+                drawn[ where ] = link;
+            } else {
+                var btn = el( 'button', 'button button-primary', v === 'A' ? COPY.btnInstall : COPY.btnActivate );
+                btn.type = 'button';
+                btn.disabled = st.pending !== '';
+                btn.setAttribute( 'data-cu-install', where );
+                btn.addEventListener( 'click', v === 'A' ? onInstallClick : onActivateClick );
+                wrap.appendChild( btn );
+                parent.insertBefore( wrap, status );
+                drawn[ where ] = btn;
+            }
+            var line = st.pending === 'install' ? COPY.installing
+                : ( st.pending === 'activate' ? COPY.activating : ( st.message + ( st.detail ? ' ' + st.detail : '' ) ) );
+            setText( status, line );
+        }
+
+        function renderRow() {
+            if ( ! row ) return;
+            var v = view();
+            clearExcept( row, rowBody );
+            clearExcept( rowBody, rowStatus );
+            if ( ! st.known || ( v === 'D' && ! st.justActivated ) ) {
+                setText( rowStatus, '' );
+                row.style.display = 'none';
+                row.hidden = true;   // the stylesheet then treats the row before it as the last one
+                return;
+            }
+            var done = v === 'D';
+            row.style.display = '';
+            row.hidden = false;
+            row.className = 'cu-readiness-row ' + ( done ? 'is-ready' : 'is-info' );
+            var icon = el( 'span', 'cu-readiness-icon', done ? '✓' : 'i' );
+            icon.setAttribute( 'aria-hidden', 'true' );
+            rowBody.insertBefore( el( 'strong', '', done ? COPY.doneTitle : COPY.rowTitle ), rowStatus );
+            var text = el( 'p' );
+            if ( done ) { text.textContent = COPY.doneText; } else { appendCopy( text, COPY.rowText ); }
+            rowBody.insertBefore( text, rowStatus );
+            if ( v === 'C' ) rowBody.insertBefore( el( 'p', '', COPY.rowAsk ), rowStatus );
+            if ( v === 'A' || v === 'B' ) { controls( rowBody, v, 'step1', rowStatus ); } else { setText( rowStatus, '' ); }
+            row.insertBefore( icon, rowBody );
+            row.appendChild( el( 'span', 'cu-readiness-badge', done ? 'Ready' : 'Optional' ) );
+        }
+
+        // Step 4's "View Code Unloader Settings" opens a screen that exists only while Code
+        // Unloader is active: shown in view D, hidden in A, B and C and for external-only results.
+        // Before the first detect answer, the scan's own result decides.
+        function renderSettingsLink() {
+            var link = document.getElementById( 'cu-cu-settings-link' );
+            if ( ! link || ! step4 ) return;
+            var active = st.known ? st.cuState === 'active' : !! step4.cuReady;
+            link.hidden = !! step4.externalOnly || ! active;
+        }
+
+        // The host holds the controls and the card's status line. It is shown only while it has a
+        // button or link; the status line stays in it either way.
+        function renderCard() {
+            renderSettingsLink();
+            var host = document.getElementById( 'cu-cu-install-host' );
+            if ( ! host ) return;
+            if ( ! cardStatus ) cardStatus = statusNode();
+            if ( cardStatus.parentNode !== host ) host.appendChild( cardStatus );
+            clearExcept( host, cardStatus );
+            var drew = drawCard( host );
+            if ( ! drew ) setText( cardStatus, '' );
+            host.hidden = ! drew;
+        }
+
+        // Returns true when it drew the install / activate control.
+        function drawCard( host ) {
+            // External-only results, and results where Push/Sync already work, keep the text
+            // renderResultSidebar() wrote. So does everything before the first detect answer.
+            if ( ! st.known || ! step4 || step4.externalOnly || step4.cuReady ) return false;
+            var title = document.getElementById( 'cu-cu-status-title' );
+            var copy  = document.getElementById( 'cu-cu-status-copy' );
+            if ( ! title || ! copy ) return false;
+            var v = view();
+            copy.textContent = '';
+            if ( v === 'D' ) {
+                title.textContent = COPY.cardManualTitle;
+                copy.textContent = COPY.cardManual;
+                return false;
+            }
+            title.textContent = v === 'C' ? COPY.cardAskTitle : COPY.cardTitle;
+            appendCopy( copy, v === 'C' ? COPY.cardAsk : ( v === 'A' ? COPY.cardInstall : COPY.cardActivate ) );
+            if ( v === 'C' ) return false;
+            controls( host, v, 'step4', cardStatus );
+            return true;
+        }
+
+        function render() {
+            // Re-drawing replaces the buttons. When keyboard focus was inside the control (on its
+            // button, link or status line), keep it there.
+            var active = document.activeElement;
+            var where = null;
+            if ( active && active === rowStatus ) where = 'step1';
+            else if ( active && active === cardStatus ) where = 'step4';
+            else if ( active && typeof active.getAttribute === 'function' ) where = active.getAttribute( 'data-cu-install' );
+            st.linkShown = false;
+            drawn.step1 = null;
+            drawn.step4 = null;
+            renderRow();
+            renderCard();
+            if ( where === 'step1' || where === 'step4' ) keepFocus( where, active );
+        }
+
+        // Back to the new button or link; while it is disabled (a step is pending) or gone, to the
+        // status line, else to the place itself — never out to the page.
+        function keepFocus( where, was ) {
+            var status = where === 'step4' ? cardStatus : rowStatus;
+            if ( was === status && status.textContent !== '' ) return;   // the same node, still on screen: focus never left
+            var target = focusTarget( where );
+            if ( target && typeof target.focus === 'function' ) target.focus();
+        }
+
+        function focusTarget( where ) {
+            var status = where === 'step4' ? cardStatus : rowStatus;
+            var ctl = drawn[ where ];
+            if ( ctl && ! ctl.disabled ) return ctl;
+            return ( !! status && status.textContent !== '' ) ? status : placeOf( where );
+        }
+
+        // Core's credentials dialog, when it closes, focuses the element it stored when it opened:
+        // the clicked button, which render() has replaced by then. Point core at the control's
+        // focus target now. Core reads it only when the dialog closes, and on Cancel only after
+        // it has fired credential-modal-cancel, so the cancel handler can point it again.
+        function returnFocusFromDialog() {
+            var target = dialogPlace ? focusTarget( dialogPlace ) : null;
+            if ( target ) window.wp.updates.$elToReturnFocusToFromCredentialsModal = window.jQuery( target );
+        }
+
+        function placeOf( where ) {
+            var n = where === 'step1' ? row
+                : ( cardStatus && cardStatus.parentNode ? cardStatus.parentNode.parentNode : null );   // the Step 4 card
+            if ( n && typeof n.getAttribute === 'function' && n.getAttribute( 'tabindex' ) === null ) n.setAttribute( 'tabindex', '-1' );
+            return n;
+        }
+
+        // --- the pending-step guard ---
+
+        function dialogOpen() {
+            var dlg = document.getElementById( 'request-filesystem-credentials-dialog' );
+            if ( ! dlg ) return false;
+            if ( typeof window.getComputedStyle === 'function' ) return window.getComputedStyle( dlg ).display !== 'none';
+            var shown = dlg.style ? dlg.style.display : '';
+            return !! shown && shown !== 'none';
+        }
+
+        function stopWatchdog() { if ( st.watchdog ) { clearInterval( st.watchdog ); st.watchdog = null; } }
+        function clearLockPoll() { if ( st.lockPoll ) { clearInterval( st.lockPoll ); st.lockPoll = null; } }
+
+        // 120 s without an answer fails the step. The clock does not run while core's credentials
+        // dialog is open (the user is typing FTP details) and starts again from 120 s when it closes.
+        function startWatchdog() {
+            stopWatchdog();
+            var left = WATCHDOG_MS;
+            var wasOpen = false;
+            st.watchdog = setInterval( function () {
+                if ( dialogOpen() ) { wasOpen = true; return; }
+                if ( wasOpen ) { wasOpen = false; left = WATCHDOG_MS; }
+                left -= 1000;
+                if ( left <= 0 && st.pending !== '' ) fail( st.pending, '' );
+            }, 1000 );
+        }
+
+        function fail( step, detail ) {
+            stopWatchdog();
+            clearLockPoll();
+            st.pending = '';
+            st.message = step === 'activate' ? COPY.activateFailed : COPY.installFailed;
+            st.detail = detail;
+            render();
+        }
+
+        // --- core's signals. All are jQuery-triggered on document; listeners stay attached after
+        // a failure (a late success is still accepted) and are removed only when Code Unloader is
+        // active or the user clicks again. ---
+
+        function unlisten() {
+            if ( st.listening && typeof window.jQuery === 'function' ) window.jQuery( document ).off( NS );
+            st.listening = false;
+        }
+
+        function relisten() {
+            if ( typeof window.jQuery !== 'function' ) return;
+            var $doc = window.jQuery( document );
+            $doc.off( NS );
+            $doc.on( 'wp-plugin-install-success' + NS, function ( _e, r ) { if ( r && r.slug === SLUG ) onInstallSuccess(); } );
+            $doc.on( 'wp-plugin-install-error' + NS, function ( _e, r ) { if ( r && r.slug === SLUG ) onError( 'install', r ); } );
+            $doc.on( 'wp-plugin-activate-success' + NS, function ( _e, r ) { if ( r && r.slug === SLUG ) onActivateSuccess(); } );
+            $doc.on( 'wp-plugin-activate-error' + NS, function ( _e, r ) { if ( r && r.slug === SLUG ) onError( 'activate', r ); } );
+            // The user closed core's credentials dialog: core drops the job and says which one.
+            $doc.on( 'credential-modal-cancel' + NS, function ( _e, job ) {
+                if ( ! job || ! job.data || job.data.slug !== SLUG ) return;
+                if ( st.pending !== '' ) fail( st.pending, '' );
+                returnFocusFromDialog();   // core closes the dialog right after this event
+            } );
+            // Core rejected a response (expired nonce, lost connection, a fatal): it shows its own
+            // notice and fires no error event. While a step is pending, that is this step failing.
+            $doc.on( 'wp-updates-notice-added' + NS, function () { if ( st.pending !== '' ) fail( st.pending, '' ); } );
+            st.listening = true;
+        }
+
+        function onInstallClick( event ) {
+            if ( st.pending !== '' || view() !== 'A' ) return;
+            var btn = event ? ( event.currentTarget || event.target ) : null;
+            dialogPlace = ( btn && typeof btn.getAttribute === 'function' && btn.getAttribute( 'data-cu-install' ) === 'step4' ) ? 'step4' : 'step1';
+            relisten();
+            st.started = true;
+            st.message = '';
+            st.detail = '';
+            st.pending = 'install';
+            startWatchdog();
+            render();
+            // Core opens its credentials dialog here when the host needs FTP details. No success /
+            // error callbacks on purpose: core's own handlers open that dialog, re-queue the job
+            // after the user submits, and fire the document events either way.
+            if ( typeof window.wp.updates.maybeRequestFilesystemCredentials === 'function' ) {
+                window.wp.updates.maybeRequestFilesystemCredentials( event );
+            }
+            returnFocusFromDialog();
+            window.wp.updates.installPlugin( { slug: SLUG } );
+        }
+
+        function onActivateClick() {
+            if ( st.pending !== '' || view() !== 'B' ) return;
+            relisten();
+            st.started = true;
+            st.message = '';
+            st.detail = '';
+            beginActivate();
+        }
+
+        function beginActivate() {
+            if ( st.actions.activate_via === 'ajax' && hasFn( 'activatePlugin' ) ) {
+                st.pending = 'activate';
+                startWatchdog();
+                render();
+                // Never call activatePlugin from inside core's install-success handler: core's
+                // ajax lock is still set there, the call would be queued, and core's queue has no
+                // case for it — it would be dropped. Wait until the lock is free.
+                clearLockPoll();
+                st.lockPoll = setInterval( function () {
+                    if ( st.pending !== 'activate' ) { clearLockPoll(); return; }
+                    if ( window.wp.updates.ajaxLocked ) return;
+                    clearLockPoll();
+                    window.wp.updates.activatePlugin( { plugin: PLUGIN, slug: SLUG, name: NAME } );
+                }, 100 );
+                return;
+            }
+            // WordPress 6.2–6.4: the control becomes core's activate link, in a new tab.
+            stopWatchdog();
+            st.pending = '';
+            render();
+        }
+
+        function onInstallSuccess() {
+            st.installed = true;
+            st.cuState = 'inactive';
+            st.message = '';
+            st.detail = '';
+            beginActivate();
+        }
+
+        function onActivateSuccess() {
+            stopWatchdog();
+            clearLockPoll();
+            st.pending = '';
+            st.message = '';
+            st.detail = '';
+            refresh();
+        }
+
+        function onError( step, response ) {
+            var code = ( response && response.errorCode ) ? String( response.errorCode ) : '';
+            if ( step === 'install' && code === 'folder_exists' ) {
+                stopWatchdog();
+                st.pending = '';
+                st.message = COPY.alreadyHere;
+                st.detail = '';
+                render();
+                refresh();
+                return;
+            }
+            fail( step, ( response && response.errorMessage ) ? String( response.errorMessage ) : '' );
+        }
+
+        // Ask the server again and re-draw ONLY this control and Step 4. The rest of the readiness
+        // panel — ticked "I have disabled X" boxes, the scan gate, its one change listener — is not
+        // touched, and detectPlugins() is not run again.
+        function refresh() {
+            if ( st.refreshing ) return;
+            st.refreshing = true;
+            post( 'drspeed_aias_detect_plugins' ).then( function ( res ) {
+                st.refreshing = false;
+                if ( ! res || ! res.success || ! res.data ) return;
+                apply( res.data );
+                drspeedAiasPatchStep4Cu( res.data );
+            }, function () { st.refreshing = false; } );
+        }
+
+        function apply( d ) {
+            var next = ( d.cu_state === 'active' || d.cu_state === 'inactive' || d.cu_state === 'missing' )
+                ? d.cu_state
+                : ( d.cu_missing === true ? 'missing' : 'active' );   // a payload without cu_state: view C or D
+            var arrived = st.known && st.cuState !== 'active' && next === 'active';
+            if ( arrived ) st.justActivated = true;
+            st.known = true;
+            st.cuState = next;
+            st.actions = ( d.cu_actions && typeof d.cu_actions === 'object' ) ? d.cu_actions : {};
+            if ( next === 'active' ) {
+                stopWatchdog();
+                clearLockPoll();
+                unlisten();
+                st.pending = '';
+                st.message = '';
+                st.detail = '';
+            }
+            render();
+            // The status line is emptied in the done state, so the success is said once through
+            // core's own live region: only for a step the user started here, never on a page load.
+            if ( arrived && st.started ) {
+                st.started = false;
+                announce( COPY.doneTitle );
+            }
+        }
+
+        function announce( text ) {
+            if ( window.wp && window.wp.a11y && typeof window.wp.a11y.speak === 'function' ) window.wp.a11y.speak( text );
+        }
+
+        function mountStep1( container ) {
+            if ( ! container ) return;
+            if ( row && row.parentNode === container ) return;   // already placed: nothing moves
+            if ( ! row ) {
+                row = el( 'div', 'cu-readiness-row' );
+                row.style.display = 'none';
+                rowBody = el( 'div' );
+                rowStatus = statusNode();
+                rowBody.appendChild( rowStatus );
+                row.appendChild( rowBody );
+            }
+            // Rows that gate the scan (a soft block the user must confirm, "is-critical") stay above
+            // this optional row: it goes right after the last of them, or first when there are none.
+            var rows = container.querySelectorAll( '.cu-readiness-row' );
+            var before = null;
+            for ( var i = rows.length - 1; i >= 0; i-- ) {
+                if ( rows[ i ].parentNode !== container ) continue;
+                if ( /(^|\s)is-critical(\s|$)/.test( rows[ i ].className ) ) break;
+                before = rows[ i ];
+            }
+            container.insertBefore( row, before );
+        }
+
+        function renderStep4( ctx ) {
+            step4 = ctx;
+            renderCard();
+        }
+
+        // While the activate link is on screen, coming back to this tab re-checks once per return.
+        document.addEventListener( 'visibilitychange', function () {
+            if ( st.linkShown && document.visibilityState === 'visible' ) refresh();
+        } );
+
+        return { mountStep1: mountStep1, apply: apply, renderStep4: renderStep4, refresh: refresh, state: st };
+    }() );
+    // --- end drspeedAiasCuInstall ---
+
+    /**
+     * The advice shown ONLY after a scan was actually rate-limited (the "last scan" rows). It is
+     * the one place this panel may suggest relaxing a limit before scanning; a source test
+     * allows such wording in this function's body and nowhere else in the panel.
+     * Returns trusted markup: every dynamic value goes through esc().
+     */
+    function drspeedAiasThrottleAdvice(kind, name, settingsUrl) {
+        if (kind === 'cdn') {
+            const tName = esc(name).replace(/^./, c => c.toUpperCase());
+            return {
+                title: 'Your last scan was rate-limited by ' + tName,
+                body: 'Whoever manages it needs to allowlist the scanner; if that is you, <a href="' + esc(settingsUrl) + '">open the Cloudflare WAF Bypass settings</a>. If your origin also enforces a limit, an exemption alone will not be enough.',
+            };
+        }
+        if (kind === 'origin') {
+            return {
+                title: 'Your last scan was rate-limited by your origin server',
+                body: 'A CDN exemption will not help. Temporarily raise or disable Wordfence or host-level rate limiting before scanning.',
+            };
+        }
+        return {
+            title: 'Your last scan hit rate-limiting (429)',
+            body: 'If your site is behind a CDN, set up the exemption; otherwise check your origin or server rate limits.',
+        };
+    }
+
     function detectPlugins() {
         post('drspeed_aias_detect_plugins').then(res => {
             if (!res.success) return;
@@ -949,22 +1500,17 @@
                 setResultText('cu-metric-balance', availableBalance === null ? '\u2014' : Math.max(0, availableBalance));
             }
             let html = '';
-            let criticalCount = 0;
-            let warningCount = 0;
+            let confirmCount = 0;
+            let tipCount = 0;
+            let noteCount = 0;
             let bypassCount = 0;
-
-            // Code Unloader missing: red error notice shown at top
-            if (d.cu_missing === true) {
-                criticalCount++;
-                html += `<div class="cu-readiness-row is-critical"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Code Unloader not detected</strong><p>AI Assets Scanner works with <a href="https://wordpress.org/plugins/code-unloader/" target="_blank" rel="noopener">Code Unloader</a> to apply unload recommendations. Install and activate Code Unloader to enable Push and Sync.</p></div><span class="cu-readiness-badge">Action needed</span></div>`;
-            }
 
             hasSoftBlocks = Object.keys(d.soft_block || {}).length > 0;
 
             // Soft-block: full WP notice (user must acknowledge)
             Object.entries(d.soft_block || {}).forEach(([name, reason]) => {
                 const id = 'override-' + name.replace(/\s+/g, '-');
-                criticalCount++;
+                confirmCount++;
                 html += `<div class="cu-readiness-row is-critical"><span class="cu-readiness-icon" aria-hidden="true">!</span><div>
                     <strong>${esc(name)}</strong><p>${esc(reason)}</p>
                     <label><input type="checkbox" class="cu-soft-block-override" data-plugin="${esc(name)}" id="${esc(id)}" />
@@ -973,36 +1519,31 @@
 
             // Soft-warn: full WP notice (informational)
             Object.entries(d.soft_warn || {}).forEach(([name, reason]) => {
-                warningCount++;
-                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>${esc(name)}</strong><p>${esc(reason)}</p></div><span class="cu-readiness-badge">Review</span></div>`;
+                tipCount++;
+                html += `<div class="cu-readiness-row is-tip"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>${esc(name)}</strong><p>${esc(reason)}</p></div><span class="cu-readiness-badge">Tip</span></div>`;
             });
 
             // Security-warn: warning notice
             Object.entries(d.security_warn || {}).forEach(([name, data]) => {
-                warningCount++;
-                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>${esc(name)}</strong><p>${esc(data.reason)}</p></div><span class="cu-readiness-badge">Review</span></div>`;
+                tipCount++;
+                html += `<div class="cu-readiness-row is-tip"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>${esc(name)}</strong><p>${esc(data.reason)}</p></div><span class="cu-readiness-badge">Tip</span></div>`;
             });
 
             // CDN detected: warning notice with deep-link to WAF bypass settings
             if (d.cdn_notice) {
                 // Capitalise the CDN slug for display (e.g. "cloudflare" → "Cloudflare")
                 const cdnName = esc(d.cdn_notice.name).replace(/^./, c => c.toUpperCase());
-                warningCount++;
-                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>CDN detected (${cdnName})</strong><p>If it rate-limits the scanner you may get incomplete results. Whoever manages it can allowlist the scanner; if that is you, <a href="${esc(d.cdn_notice.settings_url)}">open the Cloudflare WAF Bypass settings</a>.</p></div><span class="cu-readiness-badge">Review</span></div>`;
+                tipCount++;
+                html += `<div class="cu-readiness-row is-tip"><span class="cu-readiness-icon" aria-hidden="true">i</span><div><strong>CDN detected (${cdnName})</strong><p>If it rate-limits the scanner you may get incomplete results. Whoever manages it can allowlist the scanner; if that is you, <a href="${esc(d.cdn_notice.settings_url)}">open the Cloudflare WAF Bypass settings</a>.</p></div><span class="cu-readiness-badge">Tip</span></div>`;
             }
 
-            // A1: last scan was rate-limited — attribution-branched pre-scan notice (supersedes cdn_notice for same CDN, server-side)
+            // The last scan was rate-limited: something that happened, so it stays amber ("Review").
+            // Supersedes cdn_notice for the same CDN (server-side).
             if (d.last_scan_throttle) {
                 const t = d.last_scan_throttle;
-                warningCount++;
-                if (t.kind === 'cdn') {
-                    const tName = esc(t.name).replace(/^./, c => c.toUpperCase());
-                    html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Your last scan was rate-limited by ${tName}</strong><p>Whoever manages it needs to allowlist the scanner; if that is you, <a href="${esc(t.settings_url)}">open the Cloudflare WAF Bypass settings</a>. If your origin also enforces a limit, an exemption alone will not be enough.</p></div><span class="cu-readiness-badge">Review</span></div>`;
-                } else if (t.kind === 'origin') {
-                    html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Your last scan was rate-limited by your origin server</strong><p>A CDN exemption will not help. Temporarily raise or disable Wordfence or host-level rate limiting before scanning.</p></div><span class="cu-readiness-badge">Review</span></div>`;
-                } else {
-                    html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>Your last scan hit rate-limiting (429)</strong><p>If your site is behind a CDN, set up the exemption; otherwise check your origin or server rate limits.</p></div><span class="cu-readiness-badge">Review</span></div>`;
-                }
+                const advice = drspeedAiasThrottleAdvice(t.kind, t.name, t.settings_url);
+                noteCount++;
+                html += `<div class="cu-readiness-row is-warning"><span class="cu-readiness-icon" aria-hidden="true">!</span><div><strong>${advice.title}</strong><p>${advice.body}</p></div><span class="cu-readiness-badge">Review</span></div>`;
             }
 
             // Auto-bypass: compact single-line banner
@@ -1015,22 +1556,31 @@
                 html += `<div class="cu-readiness-row is-ready"><span class="cu-readiness-icon" aria-hidden="true">✓</span><div><strong>${esc(label)}</strong><p>Temporary bypass applied automatically for this scan.</p></div><span class="cu-readiness-badge">Ready</span></div>`;
             });
 
-            if (!html) {
+            // The Code Unloader row is drawn by drspeedAiasCuInstall in its own element; it still
+            // counts as "a row exists" for the empty-panel fallback.
+            const cuRowShown = d.cu_state ? d.cu_state !== 'active' : d.cu_missing === true;
+            if (!html && !cuRowShown) {
                 html = '<div class="cu-readiness-row is-ready"><span class="cu-readiness-icon" aria-hidden="true">✓</span><div><strong>Ready to discover pages</strong><p>No scanner compatibility warnings were detected.</p></div><span class="cu-readiness-badge">Ready</span></div>';
             }
 
             warnings.innerHTML = html;
-            readinessStats = { critical: criticalCount, warnings: warningCount, bypasses: bypassCount };
+            drspeedAiasCuInstall.mountStep1( warnings );
+            drspeedAiasCuInstall.apply( d );
+            readinessStats = { confirm: confirmCount, tips: tipCount, notes: noteCount, bypasses: bypassCount };
             const readinessState = document.getElementById('cu-readiness-state');
             if (readinessState) {
-                readinessState.textContent = criticalCount > 0 ? 'Action needed' : (warningCount > 0 ? 'Review warnings' : 'Ready');
-                readinessState.className = 'cu-readiness-state ' + (criticalCount > 0 ? 'is-critical' : (warningCount > 0 ? 'is-warning' : 'is-ready'));
+                // Red only for a real gate: a soft block the user must confirm.
+                readinessState.textContent = confirmCount > 0 ? 'Action needed' : 'Ready to scan';
+                readinessState.className = 'cu-readiness-state ' + (confirmCount > 0 ? 'is-critical' : 'is-ready');
             }
 
             if (hasSoftBlocks) {
                 updateStartScanGate();
                 warnings.addEventListener('change', updateStartScanGate);
             }
+
+            // Every page load: the cached Step 4 follows the server's current Code Unloader state.
+            drspeedAiasPatchStep4Cu( d );
         });
     }
 
@@ -1457,7 +2007,6 @@
     function updateCreditBadge() {
         saveEtCarryOver(); // FU-AAS-ET-VIEW-PERSIST — persists the ET carry-over view (no-op otherwise)
         const badge      = document.getElementById('cu-credit-badge');
-        const notice     = document.getElementById('cu-bot-notice');
         const numEl      = document.getElementById('cu-credit-num');
         const desEl      = document.getElementById('cu-credit-deselected');
         const selected   = selectedUrls.length;
@@ -1468,7 +2017,6 @@
 
         if (!badge) return;
         badge.style.display = '';
-        if (notice) notice.style.display = '';
         numEl.textContent = totalCredits;
 
         if (deselected > 0) {
@@ -2401,6 +2949,11 @@
                     // payload is. Carries who rate-limited the scan; '' degrades to the
                     // 'unknown' copy variant via the allowlist in bannerActionSentence().
                     rate_limit_attribution: d.rate_limit_attribution || '',
+                    // The two facts the "weren't charged" sentence needs. The terminal source is
+                    // the value just sent to build_result, which used it for the row credits;
+                    // the second fact is read off those rows.
+                    terminal_source: terminalSource,
+                    zero_credit_listed: drspeedAiasZeroCreditListed( d.pages ),
                 };
                 restoreStep4({
                     jobId: scanJobId, safeCount: d.safe_count, aggCount: d.aggressive_count,
@@ -3108,12 +3661,16 @@
         setResultText( 'cu-metric-safe', safe );
         setResultText( 'cu-metric-aggressive', aggressive );
         setResultText( 'cu-metric-credits', credits );
-        setResultText(
-            'cu-metric-balance',
-            ( typeof balanceBeforeScan === 'number' && Number.isFinite( balanceBeforeScan ) )
-                ? Math.max( 0, balanceBeforeScan - credits )
-                : '\u2014'
-        );
+        // A Code Unloader refresh re-renders a screen whose tile already holds the current balance
+        // (the scan was charged before this page view): leave it, or the credits come off twice.
+        if ( ! o.keepBalance ) {
+            setResultText(
+                'cu-metric-balance',
+                ( typeof balanceBeforeScan === 'number' && Number.isFinite( balanceBeforeScan ) )
+                    ? Math.max( 0, balanceBeforeScan - credits )
+                    : '\u2014'
+            );
+        }
         setResultText( 'cu-apply-safe', applySafe );
         setResultText( 'cu-apply-aggressive', applyAgg );
         setResultText( 'cu-apply-kept', kept );
@@ -3149,7 +3706,6 @@
         var canPush = !! o.canPush;
         var nothingNew = !! o.nothingNew;
         var hasActiveCuRules = !! o.hasActiveCuRules;
-        var settingsLink = document.getElementById( 'cu-cu-settings-link' );
 
         if ( externalOnly ) {
             setResultText( 'cu-recommendations-copy', 'Download the CU import JSON and apply it manually to the scanned site.' );
@@ -3165,16 +3721,15 @@
         if ( externalOnly ) {
             setResultText( 'cu-cu-status-title', 'External URLs scanned' );
             setResultText( 'cu-cu-status-copy', 'Push and Sync are unavailable for external-only tests.' );
-            if ( settingsLink ) settingsLink.hidden = true;
         } else if ( canPush || hasActiveCuRules ) {
             setResultText( 'cu-cu-status-title', 'Code Unloader is active' );
             setResultText( 'cu-cu-status-copy', 'All available integrations are ready.' );
-            if ( settingsLink ) settingsLink.hidden = false;
         } else {
             setResultText( 'cu-cu-status-title', 'Manual import available' );
             setResultText( 'cu-cu-status-copy', 'Download the JSON file to apply these recommendations manually.' );
-            if ( settingsLink ) settingsLink.hidden = false;
         }
+        // The one-click Code Unloader control, and the settings link (shown only while Code Unloader is active).
+        drspeedAiasCuInstall.renderStep4( { externalOnly: externalOnly, cuReady: canPush || hasActiveCuRules } );
 
         if ( externalOnly ) {
             setResultText( 'cu-next-step-title', 'Download the JSON file' );
@@ -3254,6 +3809,10 @@
         }
     }
 
+    // 1.9.15 — the options of the last Step 4 render. A later plugin-detection answer re-renders
+    // Step 4 from them with fresh Code Unloader facts (drspeedAiasPatchStep4Cu), without a reload.
+    var lastStep4Opts = null;
+
     /**
      * ⚠️ Takes an OPTIONS OBJECT, not positional params. It previously took 10 positional
      * arguments; adding more would have turned a missed call site into a silent
@@ -3261,6 +3820,8 @@
      * obvious undefined. Both call sites and the JS tests pass the object.
      */
     function restoreStep4( o ) {
+        lastStep4Opts = Object.assign( {}, o );
+        delete lastStep4Opts.cuRefresh;
         var jobId            = o.jobId;
         var safeCount        = o.safeCount;
         var aggCount         = o.aggCount;
@@ -3304,6 +3865,7 @@
             availableBalance: o.availableBalance,
             applySafeCount: o.applySafeCount,
             applyAggCount: o.applyAggCount,
+            keepBalance: !! o.cuRefresh,
         } );
 
         const urls = (typeof urlsScanned === 'number') ? urlsScanned : '?';
@@ -3336,7 +3898,9 @@
         if ( busyLine ) { busyLine.textContent = ''; }
 
         // G6: re-queue partial scans must not clobber already-pushed rules.
-        const isRequeue = !!localStorage.getItem('drspeed_aias_requeue_' + jobId);
+        // A re-render reuses the first render's answer: the marker is consumed at the end of this function.
+        const isRequeue = ( typeof o.isRequeue === 'boolean' ) ? o.isRequeue : !!localStorage.getItem('drspeed_aias_requeue_' + jobId);
+        lastStep4Opts.isRequeue = isRequeue;
         const syncOnly  = isRequeue && !!hasActiveCuRules;
         // FU \u2014 a completed scan that produced 0 rules (0 safe + 0 aggressive) has nothing to
         // push or sync; both buttons stay dormant.
@@ -3352,6 +3916,10 @@
             dlBtn.classList.remove( 'cu-btn-dormant' );
             dlBtn.removeAttribute( 'aria-disabled' );
         }
+
+        // A re-render starts the notice area clean: the "already in Code Unloader" line below is
+        // appended, and would otherwise appear twice.
+        if ( o.cuRefresh ) { pushResult.innerHTML = ''; }
 
         if (externalOnly) {
             pushBtn.style.display = 'none';
@@ -3384,6 +3952,10 @@
             syncBtn.disabled = false;
             pushBtn.classList.remove('cu-btn-dormant');
             syncBtn.classList.remove('cu-btn-dormant');
+        } else {
+            // Code Unloader cannot be used right now (missing, inactive, or just deactivated).
+            pushBtn.style.display = 'none';
+            syncBtn.style.display = 'none';
         }
 
         // Result-truth Sync notice — COMPUTED here rather than at its append site below,
@@ -3442,11 +4014,20 @@
         cuUrlListState.pushReady = !! canPush && hasInternalRules;
 
         // Subsystem D-4: render broken-banner if pages were blocked.
-        renderBrokenBanner( bannerData || {} );
+        if ( o.cuRefresh ) {
+            // Keep whichever banner is on screen. renderBrokenBanner() empties BOTH banner slots,
+            // which would delete a partial-scan banner drawn after the first render. Re-draw the
+            // broken banner only when it is the one showing (its closing line depends on pushReady).
+            var shownBroken = document.getElementById('cu-broken-banner-area');
+            if ( bannerData && shownBroken && shownBroken.innerHTML !== '' ) { renderBrokenBanner( bannerData ); }
+        } else {
+            renderBrokenBanner( bannerData || {} );
+        }
         renderBypassLostPanel( pages );
 
         // Per-URL results table (hidden when pages is empty/undefined).
-        renderResultUrlList( pages, scanId, cuRulesActive );
+        // A Code Unloader refresh of the same scan keeps the user's page and Extra Time picks.
+        renderResultUrlList( pages, scanId, cuRulesActive, !! o.cuRefresh );
 
         // Top "Run Another Scan" is redundant on a short results list. Hide it for
         // <10 scanned URLs, but RESERVE its space (visibility:hidden, not display:none)
@@ -3482,6 +4063,43 @@
         });
 
         showStep(4);
+    }
+
+    /**
+     * Step 4 follows the server's CURRENT answer on Code Unloader, whatever the cached result says.
+     * `d` is a drspeed_aias_detect_plugins payload. (a) The cached result both writers use
+     * (this file and menu-badge.js) gets the fresh can_push / has_active_cu_rules — those two
+     * booleans only, nothing else from the payload. (b) If Step 4 is the screen the user is on,
+     * and no Sync / Push is in flight, it is rendered again from the options of its last render
+     * with the fresh values.
+     */
+    function drspeedAiasPatchStep4Cu( d ) {
+        if ( ! d || typeof d.can_push !== 'boolean' || typeof d.has_active_cu_rules !== 'boolean' ) return;
+        var canPushNow     = ( d.can_push === true );
+        var activeRulesNow = ( d.has_active_cu_rules === true );
+
+        try {
+            var raw = localStorage.getItem( 'drspeed_aias_result' );
+            if ( raw ) {
+                var cachedResult = JSON.parse( raw );
+                if ( cachedResult && ( cachedResult.can_push !== canPushNow || cachedResult.has_active_cu_rules !== activeRulesNow ) ) {
+                    cachedResult.can_push = canPushNow;
+                    cachedResult.has_active_cu_rules = activeRulesNow;
+                    localStorage.setItem( 'drspeed_aias_result', JSON.stringify( cachedResult ) );
+                }
+            }
+        } catch ( _e ) { /* an unreadable cache is the init restore's business, not this function's */ }
+
+        if ( ! lastStep4Opts ) return;
+        if ( !! lastStep4Opts.canPush === canPushNow && !! lastStep4Opts.hasActiveCuRules === activeRulesNow ) return;
+        lastStep4Opts.canPush = canPushNow;
+        lastStep4Opts.hasActiveCuRules = activeRulesNow;
+
+        var app  = document.getElementById( 'drspeed-aias-app' );
+        var busy = document.getElementById( 'cu-sync-push-busy' );
+        if ( ! app || app.getAttribute( 'data-current-step' ) !== '4' ) return;   // never pull the user back to Step 4
+        if ( busy && busy.textContent !== '' ) return;                             // a Sync / Push is in flight
+        restoreStep4( Object.assign( {}, lastStep4Opts, { cuRefresh: true } ) );
     }
 
     // --- Per-URL results table (Step 4) -------------------------------------
@@ -3559,19 +4177,24 @@
         aggressive: 'Aggressive — loaded but unused on this page: '
     };
 
-    function renderResultUrlList( pages, scanId, cuRulesActive ) {
+    function renderResultUrlList( pages, scanId, cuRulesActive, keepView ) {
         var host = document.getElementById('cu-result-url-list');
         if ( ! host ) { return; }
         if ( ! pages || ! pages.length ) { host.innerHTML = ''; host.style.display = 'none'; return; }
+        // keepView: the same scan drawn again (a Code Unloader refresh) keeps the page the user is
+        // on and their Extra Time picks. A different scan always starts over.
+        var sameScan = !! keepView && cuUrlListState.scanId === ( scanId || '' ) && cuUrlListState.pages.length > 0;
         cuUrlListState.pages  = pages;
         cuUrlListState.scanId = scanId || '';
-        cuUrlListState.page   = 0;
+        cuUrlListState.page   = sameScan ? Math.min( cuUrlListState.page, Math.max( 0, Math.ceil( pages.length / cuUrlListState.perPage ) - 1 ) ) : 0;
         cuUrlListState.cuRulesActive = !! cuRulesActive;
-        // Seed ET-checkbox state ONCE from et_candidate rows (first render only).
-        // Pagination re-renders host.innerHTML each page change; the persistent Set
-        // is what survives across pages, so it must be seeded here, not per-page.
-        cuUrlListState.etChecked = new Set();
-        pages.forEach( function ( p ) { if ( p.et_candidate ) { cuUrlListState.etChecked.add( p.url ); } } );
+        if ( ! sameScan ) {
+            // Seed ET-checkbox state ONCE from et_candidate rows (first render only).
+            // Pagination re-renders host.innerHTML each page change; the persistent Set
+            // is what survives across pages, so it must be seeded here, not per-page.
+            cuUrlListState.etChecked = new Set();
+            pages.forEach( function ( p ) { if ( p.et_candidate ) { cuUrlListState.etChecked.add( p.url ); } } );
+        }
         host.style.display = '';
         renderResultUrlListPage();
     }
@@ -3866,6 +4489,7 @@
     const BANNER_COPY_DEFAULTS = {
         heading: 'Some pages couldn\'t be fully scanned',
         dismiss: 'Got it — don\'t show again for this scan',
+        no_charge: 'Pages with no results weren\'t charged.',
         settings_url: 'admin.php?page=drspeed-aias-settings#cu-cloudflare-waf-bypass',
         device: {
             Desktop: 'Desktop',
@@ -4192,6 +4816,20 @@
         return lead + ' ' + linkify( link, url );
     }
 
+    // True when a page the banner counts (blocked on a device, or not finished) shows 0 credits.
+    function drspeedAiasZeroCreditListed( pages ) {
+        return Array.isArray( pages ) && pages.some( function ( p ) {
+            return !! p && ( p.status_class === 'blocked' || p.status_class === 'partial' || p.status_class === 'error' )
+                && p.credits !== undefined && p.credits !== null && Number( p.credits ) === 0;
+        } );
+    }
+
+    // "Pages with no results weren't charged." holds only for a scan that ran to the end (a scan
+    // the user cancelled bills every finished page) and only when a listed page shows 0 credits.
+    function drspeedAiasBannerNoCharge( bd ) {
+        return bd.terminal_source !== 'user_cancel' && bd.zero_credit_listed === true;
+    }
+
     /**
      * Renders a dismissable warning banner in #cu-broken-banner-area (below the page
      * results; 1.9.13) when any page was blocked or errored. Noop when bannerData is
@@ -4221,7 +4859,7 @@
         area.innerHTML =
             '<div class="notice notice-warning inline drspeed-aias-broken-banner" data-scan-id="' + esc( bd.scan_id || '' ) + '">' +
             '<p><strong>⚠ ' + S( M.heading ) + '</strong></p>' +
-            '<p>' + composeBannerBody( bd, M ) + '</p>' +
+            '<p>' + composeBannerBody( bd, M ) + ( drspeedAiasBannerNoCharge( bd ) ? ' ' + S( M.no_charge ) : '' ) + '</p>' +
             '<p><button type="button" class="button drspeed-aias-dismiss-banner">' + S( M.dismiss ) + '</button></p>' +
             '</div>';
     }
@@ -5005,6 +5643,7 @@
                         beginScanPolling: beginScanPolling,
                         positionHelpBox: positionHelpBox,
                         renderPartialBanner: renderPartialBanner, restoreStep4: restoreStep4,
+                        cuInstall: drspeedAiasCuInstall,
                         renderBypassLostPanel: renderBypassLostPanel,
                         bannerCopyDefaults: BANNER_COPY_DEFAULTS,
                         step3BypassCopy: cuStep3BypassCopy,
@@ -5016,6 +5655,7 @@
                         isExternalUrl: isExternalUrl,
                         buildSummaryLine: buildSummaryLine, buildSummaryParts: buildSummaryParts,
                         buildSyncCopy: buildSyncCopy,
+                        setReadinessCompact: setReadinessCompact,
                         buildRefundLine: buildRefundLine, buildNextStepCopy: buildNextStepCopy,
                         // Seed the IIFE-scoped submitted-URL state so handleStatusUpdate's
                         // URL-fallback can be exercised without driving the full submit flow.

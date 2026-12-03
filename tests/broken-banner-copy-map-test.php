@@ -73,6 +73,7 @@ $map = DRSPEED_AIAS_Broken_Banner::export_copy_map();
 $expected = [
     'heading'       => 'Some pages couldn\'t be fully scanned',
     'dismiss'       => 'Got it — don\'t show again for this scan',
+    'no_charge'     => 'Pages with no results weren\'t charged.',
     'device'        => [ 'Desktop' => 'Desktop', 'Mobile' => 'Mobile', 'desktop' => 'desktop', 'mobile' => 'mobile' ],
     'blocked'       => [
         'desktop' => 'Desktop scanner blocked on %1$d of %2$d pages.',

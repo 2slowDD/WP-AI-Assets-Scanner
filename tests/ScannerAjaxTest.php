@@ -4,6 +4,9 @@ namespace DrSpeedAIAS\Tests;
 use DrSpeedAIAS\Admin\ScannerAjax;
 use WP_Mock;
 use WP_Mock\Tools\TestCase;
+use DrSpeedAIAS\Tests\Support\CuStateStubs;
+
+require_once __DIR__ . '/Support/CuStateStubs.php';
 
 class ScannerAjaxTest extends TestCase {
     public function setUp(): void { parent::setUp(); WP_Mock::setUp(); \WP_Query::$next_posts = []; }
@@ -12,6 +15,7 @@ class ScannerAjaxTest extends TestCase {
     private function mockCheck(): void {
         WP_Mock::userFunction( 'check_ajax_referer' )->andReturn( true );
         WP_Mock::userFunction( 'current_user_can' )->with( 'manage_options' )->andReturn( true );
+        CuStateStubs::defaults();
     }
 
     public function test_cancel_job_keeps_state_and_errors_when_backend_unreachable(): void {

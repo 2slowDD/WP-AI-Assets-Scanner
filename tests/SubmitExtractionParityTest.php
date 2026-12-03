@@ -4,6 +4,9 @@ namespace DrSpeedAIAS\Tests;
 use DrSpeedAIAS\Admin\ScannerAjax;
 use WP_Mock;
 use WP_Mock\Tools\TestCase;
+use DrSpeedAIAS\Tests\Support\CuStateStubs;
+
+require_once __DIR__ . '/Support/CuStateStubs.php';
 
 /**
  * Phase O — outbox parity-by-construction (AC-O-8).
@@ -28,6 +31,7 @@ class SubmitExtractionParityTest extends TestCase {
         if ( ! defined( 'DRSPEED_AIAS_WPSERVICE_BASE' ) ) {
             define( 'DRSPEED_AIAS_WPSERVICE_BASE', 'https://wpservice.pro' );
         }
+        CuStateStubs::defaults();
     }
     public function tearDown(): void { WP_Mock::tearDown(); parent::tearDown(); }
 

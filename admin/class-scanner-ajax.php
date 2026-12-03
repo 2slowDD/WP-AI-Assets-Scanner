@@ -252,7 +252,25 @@ class ScannerAjax {
             error_log( '[AI Assets Scanner] detect_plugins last_scan_throttle: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging; detail withheld from the browser.
         }
 
-        wp_send_json_success( array_merge( $plugins, [ 'balance' => $balance ], $extra ) );
+        // 1.9.15: the same read-only checks Push and Sync run before they write, so the screen can
+        // offer them as soon as Code Unloader is active, without a page reload.
+        $cu = [ 'can_push' => false, 'has_active_cu_rules' => false ];
+        try {
+            $pusher         = new RulePusher();
+            $cu['can_push'] = $pusher->can_push();
+            // The rule read has its own guard, so its failure cannot take back a true can_push.
+            try {
+                $cu['has_active_cu_rules'] = $pusher->has_active_cu_rules();
+            } catch ( \Throwable $e ) {
+                // Fail-quiet: a failed rule read reports no active rules; Push/Sync stay as can_push says.
+                error_log( '[AI Assets Scanner] detect_plugins cu_rules: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: exception detail is withheld from the browser and written to server error log only.
+            }
+        } catch ( \Throwable $e ) {
+            // Fail-quiet: a Code Unloader read error reports Push/Sync as unavailable; the rest of the payload still returns.
+            error_log( '[AI Assets Scanner] detect_plugins cu_readiness: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: exception detail is withheld from the browser and written to server error log only.
+        }
+
+        wp_send_json_success( array_merge( $plugins, [ 'balance' => $balance ], $extra, $cu ) );
     }
 
     public function discover_pages(): void {

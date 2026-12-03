@@ -152,6 +152,8 @@ final class JsCacheBustDriftTest extends TestCase {
 		// Push refuses scans over 120 rules and points to Sync; Undo disabled while a Sync / Push runs
 		// (re-pinned in place after the final review, unreleased).
 		'1.9.14' => 'a0d3ec803789626b694fa03e71f3d01df7822aa84a2df64ccaa870424baf62db',
+		// 1.9.15 — one-click Code Unloader install; calmer Scan readiness panel (unreleased; re-pin in place).
+		'1.9.15' => '5ad8e4695c2714108fe762ab1abe74210937c5acce0653868413e42a65f28d91',
 	);
 
 	/**
@@ -230,6 +232,8 @@ final class JsCacheBustDriftTest extends TestCase {
 		// shown from { code, message }; rule counts use the site's number format; Undo held while Sync / Push
 		// runs, non-advancing reply = transport failure, loop throw caught (re-pinned in place, unreleased).
 		'1.0.11.23' => '86b917748f6daa8b21b8813dd7f1375857f7e153e9ee1c971b1e3407003d0208',
+		// 1.0.11.24 — one-click Code Unloader install; calmer Scan readiness panel (unreleased; re-pin in place).
+		'1.0.11.24' => '77f9b51702d73f0bea1a48748a400319a284385da02b20e2dba2ba978df06be8',
 	);
 
 	private function root(): string {

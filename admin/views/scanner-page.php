@@ -62,21 +62,12 @@
                 <div>
                     <span class="cu-eyebrow">Pre-scan check</span>
                     <h2 id="cu-readiness-title">Scan readiness</h2>
-                    <p>AAS checked the plugins and services that can affect scan accuracy.</p>
+                    <p>Nothing here stops a scan unless a row says so. AAS sets up what it can automatically.</p>
                 </div>
                 <span class="cu-readiness-state" id="cu-readiness-state">Checking&hellip;</span>
             </div>
             <div id="cu-plugin-warnings"></div>
             <div class="cu-readiness-summary" id="cu-readiness-summary" hidden></div>
-            <div class="notice notice-warning inline" id="cu-bot-notice" style="display:none">
-                <p><strong>Before you scan:</strong> If Cloudflare, WordFence, or another bot-protection
-                tool is active on this site, temporarily disable rate limiting and bot blocking &mdash;
-                otherwise the scanner may be blocked or return incomplete results.
-                If you use Cloudflare, a permanent WAF bypass rule in
-                <a href="<?php echo esc_url( admin_url( 'admin.php?page=drspeed-aias-settings' ) ); ?>">Settings</a>
-                covers Cloudflare-issued blocks &mdash; but it does <strong>not</strong> raise your own
-                server's rate limit, so leave host-level throttling relaxed during the scan.</p>
-            </div>
         </section>
 
         <section class="cu-panel cu-discovery-card" aria-labelledby="cu-discovery-title">
@@ -381,6 +372,7 @@
                 <div class="cu-guidance-card cu-guidance-card--status">
                     <h3>Code Unloader status</h3>
                     <div class="cu-cu-status-row"><span class="cu-cu-status-icon" aria-hidden="true">&#10003;</span><div><strong id="cu-cu-status-title">Checking result state</strong><p id="cu-cu-status-copy">Available actions depend on the scanned URLs.</p></div></div>
+                    <div id="cu-cu-install-host" class="cu-cu-install-host"></div>
                     <a id="cu-cu-settings-link" href="<?php echo esc_url( admin_url( 'admin.php?page=code-unloader' ) ); ?>" class="button button-secondary">View Code Unloader Settings</a>
                 </div>
                 <div class="cu-guidance-card cu-guidance-card--next">

@@ -45,7 +45,10 @@ class AdminPages {
             // so it is decoded to the plain character (U+00A0) the script writes as text.
             global $wp_locale;
             $thousands_sep = isset( $wp_locale->number_format['thousands_sep'] ) ? (string) $wp_locale->number_format['thousands_sep'] : ',';
-            wp_enqueue_script( 'drspeed-aias-scanner', DRSPEED_AIAS_URL . 'admin/js/scanner.js', [], DRSPEED_AIAS_ASSET_VERSION, true );
+            // 1.9.15: core's `updates` script (wp.updates + its nonce) drives the one-click Code Unloader
+            // install. Scanner screen only; the footer prints core's own credentials dialog.
+            wp_enqueue_script( 'drspeed-aias-scanner', DRSPEED_AIAS_URL . 'admin/js/scanner.js', [ 'updates' ], DRSPEED_AIAS_ASSET_VERSION, true );
+            add_action( 'admin_footer', [ $this, 'print_cu_install_footer' ] );
             wp_localize_script( 'drspeed-aias-scanner', 'drspeedAias', [
                 'ajaxUrl'          => admin_url( 'admin-ajax.php' ),
                 'nonce'            => wp_create_nonce( 'drspeed_aias_nonce' ),
@@ -99,6 +102,24 @@ class AdminPages {
                     'dr-speed-ai-assets-scanner'
                 ),
             ] );
+        }
+    }
+
+    /**
+     * admin_footer callback, hooked on the scanner screen only (see enqueue_assets()). Prints
+     * WordPress's own filesystem-credentials dialog and admin-notice templates, which core's
+     * plugin installer needs on hosts that ask for FTP details. Core prints nothing when the
+     * filesystem is directly writable. `mixed`: another plugin can fire the hook with anything.
+     */
+    public function print_cu_install_footer( mixed $unused = null ): void {
+        if ( ! current_user_can( 'install_plugins' ) ) {
+            return;
+        }
+        if ( function_exists( 'wp_print_request_filesystem_credentials_modal' ) ) {
+            wp_print_request_filesystem_credentials_modal();
+        }
+        if ( function_exists( 'wp_print_admin_notice_templates' ) ) {
+            wp_print_admin_notice_templates();
         }
     }
 

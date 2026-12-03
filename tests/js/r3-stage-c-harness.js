@@ -216,7 +216,7 @@ function createHarness(opts = {}) {
   const els = {};
   const ensure = (id) => (els[id] = els[id] || makeEl(id));
   // Pre-create ALL ids scanner.js touches on load (chained addEventListener + others).
-  ['cu-balance-badge', 'cu-balance-num', 'cu-banner-area', 'cu-broken-banner-area', 'cu-bot-notice',
+  ['cu-balance-badge', 'cu-balance-num', 'cu-banner-area', 'cu-broken-banner-area',
    'cu-btn-cancel', 'cu-btn-discover', 'cu-btn-download', 'cu-btn-next-1',
    'cu-btn-next-1-top', 'cu-btn-push', 'cu-btn-sync', 'cu-credit-badge',
    'cu-credit-deselected', 'cu-credit-num', 'cu-et-result-all', 'cu-excluded-urls',
@@ -294,6 +294,7 @@ function createHarness(opts = {}) {
   // document.body is real (an element) so code paths that append dialogs/toasts to it
   // can be asserted on; document-level querySelector stays a no-op, unchanged.
   const body = makeEl('', 'body');
+  const docListeners = {};
   const sandbox = {
     console,
     window: {},
@@ -304,7 +305,10 @@ function createHarness(opts = {}) {
       createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
       querySelector: () => null,
       querySelectorAll: (selector) => opts.querySelectorAll ? opts.querySelectorAll(selector, els) : [],
-      addEventListener() {},
+      // Recorded, never fired by the harness: a test fires one with docListeners[type].forEach(f => f()).
+      // jQuery-triggered custom events deliberately do NOT arrive here (they do not in a browser either).
+      addEventListener(type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); },
+      visibilityState: 'visible',
     },
     sessionStorage: makeStorage(opts.sessionStorage),
     localStorage: makeStorage(opts.localStorage),
@@ -335,11 +339,13 @@ function createHarness(opts = {}) {
     },
     location: opts.location || { href: '', hostname: '', pathname: '/', search: '', hash: '' },
   };
+  // opts.globals overrides the sandbox keys above, except window / globalThis, which the next line overwrites; a globals.document replaces the stub document (and with it the docListeners recording).
+  Object.assign(sandbox, opts.globals || {});
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   const code = fs.readFileSync(path.join(__dirname, '../../admin/js/scanner.js'), 'utf8');
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
-  return { sandbox, els, timers, body, summaryHost };
+  return { sandbox, els, timers, body, summaryHost, docListeners };
 }
 
 function makeStorage(seed) {
