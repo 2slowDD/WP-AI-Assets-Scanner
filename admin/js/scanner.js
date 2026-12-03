@@ -3661,12 +3661,16 @@
         setResultText( 'cu-metric-safe', safe );
         setResultText( 'cu-metric-aggressive', aggressive );
         setResultText( 'cu-metric-credits', credits );
-        setResultText(
-            'cu-metric-balance',
-            ( typeof balanceBeforeScan === 'number' && Number.isFinite( balanceBeforeScan ) )
-                ? Math.max( 0, balanceBeforeScan - credits )
-                : '\u2014'
-        );
+        // A Code Unloader refresh re-renders a screen whose tile already holds the current balance
+        // (the scan was charged before this page view): leave it, or the credits come off twice.
+        if ( ! o.keepBalance ) {
+            setResultText(
+                'cu-metric-balance',
+                ( typeof balanceBeforeScan === 'number' && Number.isFinite( balanceBeforeScan ) )
+                    ? Math.max( 0, balanceBeforeScan - credits )
+                    : '\u2014'
+            );
+        }
         setResultText( 'cu-apply-safe', applySafe );
         setResultText( 'cu-apply-aggressive', applyAgg );
         setResultText( 'cu-apply-kept', kept );
@@ -3861,6 +3865,7 @@
             availableBalance: o.availableBalance,
             applySafeCount: o.applySafeCount,
             applyAggCount: o.applyAggCount,
+            keepBalance: !! o.cuRefresh,
         } );
 
         const urls = (typeof urlsScanned === 'number') ? urlsScanned : '?';

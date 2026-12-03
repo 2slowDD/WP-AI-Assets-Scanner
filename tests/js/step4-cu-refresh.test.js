@@ -143,3 +143,30 @@ test('only the two booleans reach the cache: other payload fields and non-boolea
   await s.release();
   assert.strictEqual(result(s.h).can_push, false, 'a string "true" is not a boolean: nothing patched');
 });
+
+// The credit tile shows the balance left after the scan. On a restored screen the balance from the
+// detect answer is already the CURRENT balance (the scan was charged before this page view), so a
+// re-render triggered by that answer must not subtract the scan's credits a second time.
+const PAID_PAGES = [
+  { n: 1, url: 'https://site.test/a', status_class: 'ok', status_label: 'OK', credits: 1, safe: 1, aggressive: 0, needed: 1, kept_count: 0 },
+  { n: 2, url: 'https://site.test/b', status_class: 'ok', status_label: 'OK', credits: 1, safe: 1, aggressive: 0, needed: 1, kept_count: 0 },
+  { n: 3, url: 'https://site.test/c', status_class: 'ok', status_label: 'OK', credits: 1, safe: 0, aggressive: 1, needed: 1, kept_count: 0 },
+];
+
+test('re-render after the detect answer keeps the server balance in the credit tile', async () => {
+  const b = boot({ drspeed_aias_result: cached({ total_pages: 3, pages: PAID_PAGES }) },
+    Object.assign({}, ACTIVE, { balance: 100 }));
+  await b.release();
+  assert.strictEqual(b.h.els['cu-btn-sync'].style.display, '', 'Step 4 was re-rendered (non-vacuity)');
+  assert.strictEqual(b.h.els['cu-metric-credits'].textContent, '3', 'the re-render counted the scan credits (non-vacuity)');
+  assert.strictEqual(b.h.els['cu-metric-balance'].textContent, '100', 'nothing was charged: the tile shows the server balance');
+});
+
+test('a scan finished in this page view still shows the balance minus its credits', () => {
+  const h = createHarness({ extraIds: ['cu-readiness-state', 'step-4'] });
+  h.sandbox.window.__cuTest.restoreStep4({
+    jobId: 'job1', safeCount: 2, aggCount: 1, canPush: true, externalOnly: false, bannerData: {},
+    urlsScanned: 3, pages: PAID_PAGES, scanId: 's1', hasActiveCuRules: false, availableBalance: 100,
+  });
+  assert.strictEqual(h.els['cu-metric-balance'].textContent, '97');
+});
