@@ -1061,6 +1061,9 @@
                 updateStartScanGate();
                 warnings.addEventListener('change', updateStartScanGate);
             }
+
+            // Every page load: the cached Step 4 follows the server's current Code Unloader state.
+            drspeedAiasPatchStep4Cu( d );
         });
     }
 
@@ -3282,6 +3285,10 @@
         }
     }
 
+    // 1.9.15 — the options of the last Step 4 render. A later plugin-detection answer re-renders
+    // Step 4 from them with fresh Code Unloader facts (drspeedAiasPatchStep4Cu), without a reload.
+    var lastStep4Opts = null;
+
     /**
      * ⚠️ Takes an OPTIONS OBJECT, not positional params. It previously took 10 positional
      * arguments; adding more would have turned a missed call site into a silent
@@ -3289,6 +3296,8 @@
      * obvious undefined. Both call sites and the JS tests pass the object.
      */
     function restoreStep4( o ) {
+        lastStep4Opts = Object.assign( {}, o );
+        delete lastStep4Opts.cuRefresh;
         var jobId            = o.jobId;
         var safeCount        = o.safeCount;
         var aggCount         = o.aggCount;
@@ -3364,7 +3373,9 @@
         if ( busyLine ) { busyLine.textContent = ''; }
 
         // G6: re-queue partial scans must not clobber already-pushed rules.
-        const isRequeue = !!localStorage.getItem('drspeed_aias_requeue_' + jobId);
+        // A re-render reuses the first render's answer: the marker is consumed at the end of this function.
+        const isRequeue = ( typeof o.isRequeue === 'boolean' ) ? o.isRequeue : !!localStorage.getItem('drspeed_aias_requeue_' + jobId);
+        lastStep4Opts.isRequeue = isRequeue;
         const syncOnly  = isRequeue && !!hasActiveCuRules;
         // FU \u2014 a completed scan that produced 0 rules (0 safe + 0 aggressive) has nothing to
         // push or sync; both buttons stay dormant.
@@ -3380,6 +3391,10 @@
             dlBtn.classList.remove( 'cu-btn-dormant' );
             dlBtn.removeAttribute( 'aria-disabled' );
         }
+
+        // A re-render starts the notice area clean: the "already in Code Unloader" line below is
+        // appended, and would otherwise appear twice.
+        if ( o.cuRefresh ) { pushResult.innerHTML = ''; }
 
         if (externalOnly) {
             pushBtn.style.display = 'none';
@@ -3412,6 +3427,10 @@
             syncBtn.disabled = false;
             pushBtn.classList.remove('cu-btn-dormant');
             syncBtn.classList.remove('cu-btn-dormant');
+        } else {
+            // Code Unloader cannot be used right now (missing, inactive, or just deactivated).
+            pushBtn.style.display = 'none';
+            syncBtn.style.display = 'none';
         }
 
         // Result-truth Sync notice — COMPUTED here rather than at its append site below,
@@ -3470,7 +3489,15 @@
         cuUrlListState.pushReady = !! canPush && hasInternalRules;
 
         // Subsystem D-4: render broken-banner if pages were blocked.
-        renderBrokenBanner( bannerData || {} );
+        if ( o.cuRefresh ) {
+            // Keep whichever banner is on screen. renderBrokenBanner() empties BOTH banner slots,
+            // which would delete a partial-scan banner drawn after the first render. Re-draw the
+            // broken banner only when it is the one showing (its closing line depends on pushReady).
+            var shownBroken = document.getElementById('cu-broken-banner-area');
+            if ( bannerData && shownBroken && shownBroken.innerHTML !== '' ) { renderBrokenBanner( bannerData ); }
+        } else {
+            renderBrokenBanner( bannerData || {} );
+        }
         renderBypassLostPanel( pages );
 
         // Per-URL results table (hidden when pages is empty/undefined).
@@ -3510,6 +3537,43 @@
         });
 
         showStep(4);
+    }
+
+    /**
+     * Step 4 follows the server's CURRENT answer on Code Unloader, whatever the cached result says.
+     * `d` is a drspeed_aias_detect_plugins payload. (a) The cached result both writers use
+     * (this file and menu-badge.js) gets the fresh can_push / has_active_cu_rules — those two
+     * booleans only, nothing else from the payload. (b) If Step 4 is the screen the user is on,
+     * and no Sync / Push is in flight, it is rendered again from the options of its last render
+     * with the fresh values.
+     */
+    function drspeedAiasPatchStep4Cu( d ) {
+        if ( ! d || typeof d.can_push !== 'boolean' || typeof d.has_active_cu_rules !== 'boolean' ) return;
+        var canPushNow     = ( d.can_push === true );
+        var activeRulesNow = ( d.has_active_cu_rules === true );
+
+        try {
+            var raw = localStorage.getItem( 'drspeed_aias_result' );
+            if ( raw ) {
+                var cachedResult = JSON.parse( raw );
+                if ( cachedResult && ( cachedResult.can_push !== canPushNow || cachedResult.has_active_cu_rules !== activeRulesNow ) ) {
+                    cachedResult.can_push = canPushNow;
+                    cachedResult.has_active_cu_rules = activeRulesNow;
+                    localStorage.setItem( 'drspeed_aias_result', JSON.stringify( cachedResult ) );
+                }
+            }
+        } catch ( _e ) { /* an unreadable cache is the init restore's business, not this function's */ }
+
+        if ( ! lastStep4Opts ) return;
+        if ( !! lastStep4Opts.canPush === canPushNow && !! lastStep4Opts.hasActiveCuRules === activeRulesNow ) return;
+        lastStep4Opts.canPush = canPushNow;
+        lastStep4Opts.hasActiveCuRules = activeRulesNow;
+
+        var app  = document.getElementById( 'drspeed-aias-app' );
+        var busy = document.getElementById( 'cu-sync-push-busy' );
+        if ( ! app || app.getAttribute( 'data-current-step' ) !== '4' ) return;   // never pull the user back to Step 4
+        if ( busy && busy.textContent !== '' ) return;                             // a Sync / Push is in flight
+        restoreStep4( Object.assign( {}, lastStep4Opts, { cuRefresh: true } ) );
     }
 
     // --- Per-URL results table (Step 4) -------------------------------------
