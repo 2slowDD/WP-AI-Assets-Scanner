@@ -4,10 +4,23 @@ All notable changes to AI Assets Scanner are documented here.
 
 ---
 
-## Unreleased
+## 1.9.15 — 2026-12-03
+
+### Added
+- Install and activate Code Unloader from the scanner screen in one click, with WordPress's own plugin installer. On WordPress 6.2–6.4 the last step is a link to the Plugins screen.
+- The results screen offers Sync and Push as soon as Code Unloader is active, without a rescan.
+- Screen readers announce the install progress, and keyboard focus stays with the install control.
 
 ### Changed
+- The "before you scan" panel is calmer: optional steps and tips are no longer counted as warnings, and the badge reads "Ready to scan" unless something needs confirmation.
+- Perfmatters, Asset CleanUp and NitroPack are bypassed automatically for the scan.
+- The Wordfence and Cloudflare tips no longer ask for protection to be switched off before a scan.
+- Wordfence Login Security is no longer listed as a scan concern — it only protects the login page.
+- The results banner says when pages with no results weren't charged.
 - Tested up to WordPress 7.2.
+
+### Fixed
+- Asset CleanUp, NitroPack, Swift Performance and Scripts To Footer were not detected on the site itself.
 
 ---
 

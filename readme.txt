@@ -80,6 +80,10 @@ Run a scan, review the Safe and Aggressive recommendations, then apply them: wit
 
 Scans generate recommendations without applying changes. You can inspect results without Code Unloader; install it on the scanned site to apply rules with Push/Sync or import the exported JSON. Unloading stops files from loading on selected pages; it does not delete them.
 
+= How do I add Code Unloader? =
+
+On the scanner screen, click **Install and activate Code Unloader** (you need permission to install plugins). Or install it from Plugins → Add New: search for Code Unloader.
+
 = What is the difference between Safe and Aggressive rules? =
 
 Safe rules target assets not loaded on the scanned page. Aggressive rules target loaded assets that passed the scanner's removal checks. Automated checks cannot cover every interaction or visitor state, so review the rules and test your pages after applying them.
@@ -119,7 +123,7 @@ A paid key is still in place. For a free key, open **Settings** and click **Vali
 
 == External services ==
 
-This plugin connects to two services run by WPservice.pro. Nothing is sent until you either save an API key or click **Validate your key** in Settings.
+This plugin connects to two services run by WPservice.pro. Nothing is sent to them until you either save an API key or click **Validate your key** in Settings. Separately, if you click **Install and activate Code Unloader**, WordPress itself downloads that plugin from WordPress.org (see the last entry).
 
 **wpservice.pro API** (`https://wpservice.pro/wp-json/cu-scanner/v1/`) handles accounts and credits.
 
@@ -141,6 +145,8 @@ The **Buy credits** button opens wpservice.pro with your free key and domain in 
 Service terms: [https://wpservice.pro/terms-and-conditions/](https://wpservice.pro/terms-and-conditions/)
 Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/privacy-policy/) 
 
+**WordPress.org** (`https://api.wordpress.org`, `https://downloads.wordpress.org`) is contacted only when you click **Install and activate Code Unloader**. WordPress's own plugin installer asks WordPress.org for the Code Unloader package and downloads it — the same requests WordPress makes when you install a plugin from Plugins → Add New. WordPress sends the plugin's name, your site's address, your WordPress version and your admin language. This plugin adds no data of its own. WordPress.org privacy policy: https://wordpress.org/about/privacy/
+
 == Screenshots ==
 
 1. The initial page
@@ -150,6 +156,18 @@ Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/pri
 5. Settings - Validate your key before scanning (get a free API key)
 
 == Changelog ==
+
+= 1.9.15 =
+* Added: Install and activate Code Unloader from the scanner screen in one click, with WordPress's own plugin installer (you need permission to install plugins). On WordPress 6.2–6.4 the last step is a link to the Plugins screen.
+* Added: The results screen offers Sync and Push as soon as Code Unloader is active — no rescan needed.
+* Added: Screen readers announce the install progress, and keyboard focus stays with the install control.
+* Changed: A calmer "before you scan" panel. Optional steps and tips are no longer counted as warnings; the badge reads "Ready to scan" unless something needs your confirmation.
+* Changed: Perfmatters, Asset CleanUp and NitroPack are bypassed automatically for the scan. You no longer need to switch them off first.
+* Changed: The Wordfence and Cloudflare tips no longer ask you to switch protection off before a scan.
+* Changed: Wordfence Login Security is no longer listed as a scan concern — it only protects your login page.
+* Changed: When some pages could not be scanned, the results screen says when those pages weren't charged.
+* Changed: Tested up to WordPress 7.2.
+* Fixed: Asset CleanUp, NitroPack, Swift Performance and Scripts To Footer were not detected on your own site.
 
 = 1.9.14 =
 * Added: Sync works for scans of any size — it adds rules in batches, shows its progress, can be continued after an interruption, and Undo covers the whole Sync.
