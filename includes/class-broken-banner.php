@@ -78,12 +78,15 @@ class DRSPEED_AIAS_Broken_Banner {
 
 		$map  = self::export_copy_map();
 		$copy = self::compose_body( $payload, $map );
+		// Twin of scanner.js › drspeedAiasBannerNoCharge(): only for a scan that ran to the end,
+		// and only when a listed page shows 0 credits.
+		$no_charge = 'user_cancel' !== ( $payload['terminal_source'] ?? null ) && true === ( $payload['zero_credit_listed'] ?? null );
 
 		ob_start();
 		?>
 		<div class="notice notice-warning drspeed-aias-broken-banner" data-scan-id="<?php echo esc_attr( $scan_id ); ?>">
 			<p><strong>&#9888; <?php echo esc_html( $map['heading'] ); ?></strong></p>
-			<p><?php echo wp_kses_post( $copy ); ?></p>
+			<p><?php echo wp_kses_post( $copy ); ?><?php if ( $no_charge ) : ?> <?php echo esc_html( $map['no_charge'] ); ?><?php endif; ?></p>
 			<p>
 				<button type="button" class="button drspeed-aias-dismiss-banner">
 					<?php echo esc_html( $map['dismiss'] ); ?>
@@ -470,6 +473,7 @@ class DRSPEED_AIAS_Broken_Banner {
 			'settings_link_keys' => [ 'tier2_cf_challenge', 'tier2_rocket_loader_stub', 'tier1_http_rate_limit', 'tier2_waf_challenge', 'tier2_unknown_challenge' ],
 			'heading'            => __( 'Some pages couldn\'t be fully scanned', 'dr-speed-ai-assets-scanner' ),
 			'dismiss'            => __( 'Got it — don\'t show again for this scan', 'dr-speed-ai-assets-scanner' ),
+			'no_charge'          => __( 'Pages with no results weren\'t charged.', 'dr-speed-ai-assets-scanner' ),
 			'device'             => [
 				'Desktop' => __( 'Desktop', 'dr-speed-ai-assets-scanner' ),
 				'Mobile'  => __( 'Mobile', 'dr-speed-ai-assets-scanner' ),

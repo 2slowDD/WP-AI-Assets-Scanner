@@ -51,6 +51,7 @@
     ],
     "heading": "Some pages couldn't be fully scanned",
     "dismiss": "Got it — don't show again for this scan",
+    "no_charge": "Pages with no results weren't charged.",
     "device": {
         "Desktop": "Desktop",
         "Mobile": "Mobile",

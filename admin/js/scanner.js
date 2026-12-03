@@ -2900,6 +2900,11 @@
                     // payload is. Carries who rate-limited the scan; '' degrades to the
                     // 'unknown' copy variant via the allowlist in bannerActionSentence().
                     rate_limit_attribution: d.rate_limit_attribution || '',
+                    // The two facts the "weren't charged" sentence needs. The terminal source is
+                    // the value just sent to build_result, which used it for the row credits;
+                    // the second fact is read off those rows.
+                    terminal_source: terminalSource,
+                    zero_credit_listed: drspeedAiasZeroCreditListed( d.pages ),
                 };
                 restoreStep4({
                     jobId: scanJobId, safeCount: d.safe_count, aggCount: d.aggressive_count,
@@ -4430,6 +4435,7 @@
     const BANNER_COPY_DEFAULTS = {
         heading: 'Some pages couldn\'t be fully scanned',
         dismiss: 'Got it — don\'t show again for this scan',
+        no_charge: 'Pages with no results weren\'t charged.',
         settings_url: 'admin.php?page=drspeed-aias-settings#cu-cloudflare-waf-bypass',
         device: {
             Desktop: 'Desktop',
@@ -4756,6 +4762,20 @@
         return lead + ' ' + linkify( link, url );
     }
 
+    // True when a page the banner counts (blocked on a device, or not finished) shows 0 credits.
+    function drspeedAiasZeroCreditListed( pages ) {
+        return Array.isArray( pages ) && pages.some( function ( p ) {
+            return !! p && ( p.status_class === 'blocked' || p.status_class === 'partial' || p.status_class === 'error' )
+                && p.credits !== undefined && p.credits !== null && Number( p.credits ) === 0;
+        } );
+    }
+
+    // "Pages with no results weren't charged." holds only for a scan that ran to the end (a scan
+    // the user cancelled bills every finished page) and only when a listed page shows 0 credits.
+    function drspeedAiasBannerNoCharge( bd ) {
+        return bd.terminal_source !== 'user_cancel' && bd.zero_credit_listed === true;
+    }
+
     /**
      * Renders a dismissable warning banner in #cu-broken-banner-area (below the page
      * results; 1.9.13) when any page was blocked or errored. Noop when bannerData is
@@ -4785,7 +4805,7 @@
         area.innerHTML =
             '<div class="notice notice-warning inline drspeed-aias-broken-banner" data-scan-id="' + esc( bd.scan_id || '' ) + '">' +
             '<p><strong>⚠ ' + S( M.heading ) + '</strong></p>' +
-            '<p>' + composeBannerBody( bd, M ) + '</p>' +
+            '<p>' + composeBannerBody( bd, M ) + ( drspeedAiasBannerNoCharge( bd ) ? ' ' + S( M.no_charge ) : '' ) + '</p>' +
             '<p><button type="button" class="button drspeed-aias-dismiss-banner">' + S( M.dismiss ) + '</button></p>' +
             '</div>';
     }
