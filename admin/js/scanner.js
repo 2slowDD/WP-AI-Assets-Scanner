@@ -1425,14 +1425,26 @@
         }
 
         function mountStep1( container ) {
-            if ( row || ! container ) return;
-            row = el( 'div', 'cu-readiness-row' );
-            row.style.display = 'none';
-            rowBody = el( 'div' );
-            rowStatus = statusNode();
-            rowBody.appendChild( rowStatus );
-            row.appendChild( rowBody );
-            container.insertBefore( row, container.firstChild || null );
+            if ( ! container ) return;
+            if ( row && row.parentNode === container ) return;   // already placed: nothing moves
+            if ( ! row ) {
+                row = el( 'div', 'cu-readiness-row' );
+                row.style.display = 'none';
+                rowBody = el( 'div' );
+                rowStatus = statusNode();
+                rowBody.appendChild( rowStatus );
+                row.appendChild( rowBody );
+            }
+            // Rows that gate the scan (a soft block the user must confirm, "is-critical") stay above
+            // this optional row: it goes right after the last of them, or first when there are none.
+            var rows = container.querySelectorAll( '.cu-readiness-row' );
+            var before = null;
+            for ( var i = rows.length - 1; i >= 0; i-- ) {
+                if ( rows[ i ].parentNode !== container ) continue;
+                if ( /(^|\s)is-critical(\s|$)/.test( rows[ i ].className ) ) break;
+                before = rows[ i ];
+            }
+            container.insertBefore( row, before );
         }
 
         function renderStep4( ctx ) {

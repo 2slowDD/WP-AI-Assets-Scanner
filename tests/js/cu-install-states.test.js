@@ -168,3 +168,38 @@ test('source: the control uses textContent only and no native listener for core\
   assert.ok(!/addEventListener\(\s*'(wp-|credential-)/.test(mod), 'core events are jQuery events');
   assert.ok(!/activateUrl/.test(mod), 'core\'s own activateUrl from the install response is never used');
 });
+
+// Rows that gate the scan (a soft block the user must confirm) are drawn above the optional Code
+// Unloader row; with none, the Code Unloader row is the panel's first row.
+const BLOCK = { Hummingbird: 'Asset optimization active. Disable before scanning.' };
+const TIP = { 'Scripts to Footer': 'Moves scripts — scan still works but results may be incomplete.' };
+const SEC = { Wordfence: { reason: 'Wordfence can block some scan requests.' } };
+const kinds = (b) => b.rows().map((n) => (n === b.row() ? 'CU' : n.className.replace('cu-readiness-row ', '')));
+
+test('order: the Code Unloader row comes after the blocking rows and before the tips', async () => {
+  const b = await boot({ detect: [payload('missing', { install: true, activate_via: 'ajax' }, { soft_block: Object.assign({ 'W3 Total Cache': 'y' }, BLOCK), soft_warn: TIP, security_warn: SEC })] });
+  assert.ok(b.button(), 'the control is drawn (non-vacuity)');
+  assert.deepStrictEqual(kinds(b), ['is-critical', 'is-critical', 'CU', 'is-tip', 'is-tip']);
+});
+
+test('order: with blocking rows only, the Code Unloader row comes last', async () => {
+  const b = await boot({ detect: [payload('missing', { install: true, activate_via: 'ajax' }, { soft_block: BLOCK })] });
+  assert.deepStrictEqual(kinds(b), ['is-critical', 'CU']);
+});
+
+test('order: with no blocking row, the Code Unloader row comes first', async () => {
+  const b = await boot({ detect: [payload('missing', { install: true, activate_via: 'ajax' }, { soft_warn: TIP, security_warn: SEC })] });
+  assert.deepStrictEqual(kinds(b), ['CU', 'is-tip', 'is-tip']);
+  const only = await boot({ detect: [P.missingAjax()] });
+  assert.deepStrictEqual(kinds(only), ['CU']);
+});
+
+test('order: mounting again neither duplicates nor moves any row', async () => {
+  const b = await boot({ detect: [payload('missing', { install: true, activate_via: 'ajax' }, { soft_block: BLOCK, soft_warn: TIP })] });
+  const before = b.rows().slice();
+  assert.deepStrictEqual(kinds(b), ['is-critical', 'CU', 'is-tip'], 'placed (non-vacuity)');
+  b.h.sandbox.window.__cuTest.cuInstall.mountStep1(b.warnings);
+  b.h.sandbox.window.__cuTest.cuInstall.mountStep1(b.warnings);
+  assert.strictEqual(b.rows().length, before.length);
+  b.rows().forEach((n, i) => assert.strictEqual(n, before[i], 'row ' + i + ' is the same node in the same place'));
+});
