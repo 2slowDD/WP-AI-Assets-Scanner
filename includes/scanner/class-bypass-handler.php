@@ -42,8 +42,11 @@ class BypassHandler {
 			// NitroPack: edge cache mostly; PHP-side hook removal limited.
 			// Spec notes ?nonitro is the primary mechanism.
 		],
-		'asset-cleanup/asset-cleanup.php'  => [
+		'wp-asset-clean-up/wpacu.php'      => [
 			// Asset CleanUp honors ?wpacu_no_load itself; defense-in-depth optional.
+		],
+		'wp-asset-clean-up-pro/wpacu.php'  => [
+			// Same early trigger as the free edition.
 		],
 	];
 

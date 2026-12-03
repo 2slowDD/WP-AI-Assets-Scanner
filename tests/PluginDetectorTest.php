@@ -52,11 +52,44 @@ class PluginDetectorTest extends TestCase {
 
     public function test_detects_nitropack_as_soft_block(): void {
         WP_Mock::userFunction( 'is_plugin_active' )
-            ->with( 'nitropack/nitropack.php' )->andReturn( true );
+            ->with( 'nitropack/main.php' )->andReturn( true );
         WP_Mock::userFunction( 'is_plugin_active' )->andReturn( false );
 
         $result = ( new PluginDetector() )->detect();
         $this->assertArrayHasKey( 'NitroPack', $result['soft_block'] );
+    }
+
+    public function test_detects_swift_performance_lite_by_its_real_main_file(): void {
+        WP_Mock::userFunction( 'is_plugin_active' )
+            ->andReturnUsing( fn( $f ) => $f === 'swift-performance-lite/performance.php' );
+
+        $result = ( new PluginDetector() )->detect();
+        $this->assertArrayHasKey( 'Swift Performance', $result['soft_block'] );
+    }
+
+    /** @return array<string,array{string}> */
+    public function asset_cleanup_main_files(): array {
+        return [
+            'lite' => [ 'wp-asset-clean-up/wpacu.php' ],
+            'pro'  => [ 'wp-asset-clean-up-pro/wpacu.php' ],
+        ];
+    }
+
+    /** @dataProvider asset_cleanup_main_files */
+    public function test_detects_asset_cleanup_by_its_real_main_file( string $main_file ): void {
+        WP_Mock::userFunction( 'is_plugin_active' )
+            ->andReturnUsing( fn( $f ) => $f === $main_file );
+
+        $result = ( new PluginDetector() )->detect();
+        $this->assertArrayHasKey( 'Asset CleanUp', $result['soft_warn'] );
+    }
+
+    public function test_detects_scripts_to_footer_by_its_real_main_file(): void {
+        WP_Mock::userFunction( 'is_plugin_active' )
+            ->andReturnUsing( fn( $f ) => $f === 'scripts-to-footerphp/scripts-to-footer.php' );
+
+        $result = ( new PluginDetector() )->detect();
+        $this->assertArrayHasKey( 'Scripts to Footer', $result['soft_warn'] );
     }
 
     public function test_detects_flying_scripts_as_soft_block(): void {

@@ -107,4 +107,23 @@ class PluginDetectorTypedTest extends TestCase {
         $this->assertSame( 'nowprocket',     $entries['wp-rocket/wp-rocket.php']['bypass_query'] );
         $this->assertSame( 'perfmattersoff', $entries['perfmatters/perfmatters.php']['bypass_query'] );
     }
+
+    /** @return array<string,array{string}> */
+    public function asset_cleanup_main_files(): array {
+        return [
+            'lite' => [ 'wp-asset-clean-up/wpacu.php' ],
+            'pro'  => [ 'wp-asset-clean-up-pro/wpacu.php' ],
+        ];
+    }
+
+    /** @dataProvider asset_cleanup_main_files */
+    public function test_asset_cleanup_active_by_its_real_main_file_reaches_the_scan_url( string $main_file ): void {
+        WP_Mock::userFunction( 'is_plugin_active' )
+            ->andReturnUsing( fn( $f ) => $f === $main_file );
+        $entries = ( new PluginDetector() )->detect_typed();
+        $this->assertSame( [ $main_file ], array_keys( $entries ) );
+        $this->assertSame( 'A', $entries[ $main_file ]['class'] );
+        $this->assertSame( [ 'wpacu_no_load' ], PluginDetector::build_bypass_suffixes( $entries ) );
+        $this->assertSame( 'asset_cleanup', PluginDetector::plugin_file_to_enum( $main_file ) );
+    }
 }

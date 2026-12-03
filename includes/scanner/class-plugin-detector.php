@@ -16,17 +16,18 @@ class PluginDetector {
     ];
 
     private const SOFT_BLOCK = [
-        'nitropack/nitropack.php'                                    => [ 'NitroPack',       'Delays JS loading and strips CSS server-side. Disable optimization features before scanning.' ],
+        'nitropack/main.php'                                         => [ 'NitroPack',       'Delays JS loading and strips CSS server-side. Disable optimization features before scanning.' ],
         'hummingbird-performance/wp-hummingbird.php'                 => [ 'Hummingbird',     'Asset optimization active. Disable before scanning.' ],
         'w3-total-cache/w3-total-cache.php'                          => [ 'W3 Total Cache',  'Minification may be active. Disable JS/CSS minification before scanning.' ],
-        'swift-performance-lite/swift-performance-lite.php'          => [ 'Swift Performance', 'Asset optimization active. Disable before scanning.' ],
+        'swift-performance-lite/performance.php'                     => [ 'Swift Performance', 'Asset optimization active. Disable before scanning.' ],
         'flying-scripts/flying-scripts.php'                          => [ 'Flying Scripts',  'Delays network fetch of scripts until user interaction — passive scan will miss those scripts, producing incorrect Safe rules.' ],
     ];
 
     private const SOFT_WARN = [
         'perfmatters/perfmatters.php'             => [ 'Perfmatters',        'May have dequeued assets already. Scan results may be incomplete.' ],
-        'asset-cleanup/asset-cleanup.php'         => [ 'AssetsCleanUp',      'May have dequeued assets already. Scan results may be incomplete.' ],
-        'scripts-to-footer/scripts-to-footer.php' => [ 'Scripts to Footer',  'Moves scripts — scan still works but results may be incomplete.' ],
+        'wp-asset-clean-up/wpacu.php'             => [ 'Asset CleanUp',      'May have dequeued assets already. Scan results may be incomplete.' ],
+        'wp-asset-clean-up-pro/wpacu.php'         => [ 'Asset CleanUp',      'May have dequeued assets already. Scan results may be incomplete.' ],
+        'scripts-to-footerphp/scripts-to-footer.php' => [ 'Scripts to Footer',  'Moves scripts — scan still works but results may be incomplete.' ],
     ];
 
     private const SECURITY_WARN = [
@@ -131,7 +132,9 @@ class PluginDetector {
     // '8': the WPFC wpfc-minified head marker (FU-WPFC-DETECTION-HIT-ONLY-MARKER) —
     // without the bump, a host with a positive verdict cached pre-upgrade would not
     // see the new marker for up to 24h (positive_cache_ttl).
-    private const SIGNATURE_SCHEMA_VERSION = '8';
+    // '9': the Asset CleanUp entry is keyed by its real main file (and its Pro edition added);
+    // a verdict cached before the upgrade carries the old key for up to 24h without the bump.
+    private const SIGNATURE_SCHEMA_VERSION = '9';
 
     /**
      * Rev-2 C1 — injectable-override seams for detector dependencies.
@@ -224,7 +227,14 @@ class PluginDetector {
             'target_body_markers' => ['nitrocdn.com', 'data-nitro'],
             'target_body_pattern' => '/\bnitro(?:pack|cdn)\b/i',
         ],
-        'asset-cleanup/asset-cleanup.php' => [
+        'wp-asset-clean-up/wpacu.php' => [
+            'name' => 'Asset CleanUp', 'class' => 'A', 'bypass_query' => 'wpacu_no_load',
+            'disable_method' => null, 'warning' => null,
+            'target_headers' => [],
+            'target_body_markers' => ['/wp-content/plugins/wp-asset-clean-up/', 'data-wpacu'],
+            'target_body_pattern' => '/\bwpacu\b|\basset[- _]?clean[- _]?up\b/i',
+        ],
+        'wp-asset-clean-up-pro/wpacu.php' => [
             'name' => 'Asset CleanUp', 'class' => 'A', 'bypass_query' => 'wpacu_no_load',
             'disable_method' => null, 'warning' => null,
             'target_headers' => [],
@@ -523,7 +533,8 @@ class PluginDetector {
             'litespeed-cache/litespeed-cache.php'        => 'litespeed',
             'autoptimize/autoptimize.php'                => 'autoptimize',
             'nitropack/main.php'                         => 'nitropack',
-            'asset-cleanup/asset-cleanup.php'            => 'asset_cleanup',
+            'wp-asset-clean-up/wpacu.php'                => 'asset_cleanup',
+            'wp-asset-clean-up-pro/wpacu.php'            => 'asset_cleanup',
             'wp-fastest-cache/wpFastestCache.php'        => 'wp_fastest_cache',
             'w3-total-cache/w3-total-cache.php'          => 'w3tc',
             'breeze/breeze.php'                          => 'breeze',
