@@ -77,4 +77,15 @@ class NoResultCreditTest extends TestCase {
 		$this->assertSame( 0, \DRSPEED_AIAS_Scan_Status::page_credit( $page, $tally, null ), 'no results, no stamp: 0' );
 		$this->assertSame( 2, \DRSPEED_AIAS_Scan_Status::page_credit( $page + [ 'extra_time_charged' => true ], [ 'safe' => 1, 'aggressive' => 0 ], null ), 'results + stamped Extra Time: 1 + 1' );
 	}
+
+	public function test_an_unfinished_page_is_charged_only_its_stamped_extra_time(): void {
+		$page = [ 'url' => 'https://s.test/h', 'status' => 'error', 'error_reason' => 'page_time_limit', 'assets' => [], 'broken_devices' => [], 'extra_time_charged' => true ];
+
+		$this->assertSame( 1, \DRSPEED_AIAS_Scan_Status::classify( $page )['credits'], 'unfinished + stamped Extra Time: the Extra Time only' );
+		$this->assertSame( 1, \DRSPEED_AIAS_Scan_Status::page_credit( $page, null, null ), 'unfinished + stamped Extra Time: the Extra Time only' );
+
+		$rows = \DRSPEED_AIAS_Scan_Status::build_pages( [ $page ], [], false, null );
+		$this->assertSame( 'error', $rows[0]['status_class'], 'row class (non-vacuity)' );
+		$this->assertSame( 1, $rows[0]['credits'], 'unfinished + stamped Extra Time: the row shows 1' );
+	}
 }
