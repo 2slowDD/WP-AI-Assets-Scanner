@@ -4,6 +4,13 @@ All notable changes to AI Assets Scanner are documented here.
 
 ---
 
+## Unreleased
+
+### Changed
+- Tested up to WordPress 7.2.
+
+---
+
 ## 1.9.14 — 2026-12-02
 
 ### Added

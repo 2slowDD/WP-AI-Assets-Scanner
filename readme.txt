@@ -2,7 +2,7 @@
 Contributors: dalibord
 Tags: performance, dequeue, unload unused css, optimize javascript, page speed
 Requires at least: 6.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.0
 Stable tag: 1.9.14
 License: GPLv2 or later
