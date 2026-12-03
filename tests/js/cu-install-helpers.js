@@ -20,7 +20,12 @@ function makeJQuery() {
     },
     trigger(ev, data) { (handlers[ev] || []).slice().forEach((h) => h.fn({ type: ev }, data)); return api; },
   };
-  const $ = function () { return api; };
+  // jQuery( element ).trigger( 'focus' ) runs the element's native focus(), which the browser
+  // ignores for an element that is no longer in the page. boot() sets $.page to model that.
+  const $ = function (x) {
+    if (x && x.nodeType === 1) return { el: x, trigger(ev) { if (ev === 'focus' && $.page) $.page.focus(x); return this; } };
+    return api;
+  };
   $.count = (ev) => (handlers[ev] || []).length;
   return $;
 }
@@ -56,7 +61,34 @@ function makeWpUpdates($, o) {
   };
   u.invalid = function () { u.running = null; u.ajaxLocked = false; $().trigger('wp-updates-notice-added'); };   // '-1', lost connection, a fatal
   u.cancelCredentials = function (slug) { u.running = null; u.ajaxLocked = false; $().trigger('credential-modal-cancel', { action: 'install-plugin', data: { slug: slug } }); };
-  u.maybeRequestFilesystemCredentials = function (event) { u.calls.push(['maybeRequestFilesystemCredentials', event]); };
+  u.maybeRequestFilesystemCredentials = function (event) {
+    u.calls.push(['maybeRequestFilesystemCredentials', event]);
+    // o.ftp: the host needs FTP details, so core's credentials dialog is on the page. Modelled on
+    // core's updates.js (the same in 6.2 and trunk): requestFilesystemCredentials() stores
+    // $( event.target ) as the element to return focus to, ONLY if none is stored yet (it is never
+    // cleared), sets the lock and opens the dialog, which takes focus.
+    if (!o.ftp || u.ajaxLocked || u.credentialsAvailable) return;
+    if (event && !u.$elToReturnFocusToFromCredentialsModal) u.$elToReturnFocusToFromCredentialsModal = $(event.target);
+    u.ajaxLocked = true;
+    u.page.dialog.style.display = 'block';
+    u.page.doc.activeElement = u.page.dialog;
+  };
+  // Core closes the dialog: hides it, then triggers 'focus' on the stored element. If that element
+  // is gone from the page, focus stays on the hidden dialog — lost.
+  function closeDialog() {
+    u.page.dialog.style.display = 'none';
+    if (u.$elToReturnFocusToFromCredentialsModal) u.$elToReturnFocusToFromCredentialsModal.trigger('focus');
+  }
+  // Proceed: credentials kept, lock released, the queued install runs, then the dialog closes.
+  u.proceedCredentials = function () { u.credentialsAvailable = true; u.ajaxLocked = false; u.queueChecker(); closeDialog(); };
+  // Cancel / Escape / backdrop: core fires credential-modal-cancel for each queued job FIRST, then
+  // clears the lock and queue, and closes the dialog LAST.
+  u.cancelDialog = function () {
+    if (!u.ajaxLocked && !u.queue.length) return;
+    u.queue.slice().forEach((job) => $().trigger('credential-modal-cancel', job));
+    u.ajaxLocked = false; u.queue = [];
+    closeDialog();
+  };
   // The arguments are recorded as a copy made in THIS realm: scanner.js builds them inside the vm
   // context, whose Object.prototype differs, and assert.deepStrictEqual would reject the original
   // even when every key matches. Object.assign keeps every own key, functions included, so a
@@ -123,6 +155,14 @@ async function boot(o) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, data: {} }) });
     },
   });
+  // The browser's rule for focus(): it takes effect only on an element still in the page (its
+  // parent chain reaches one of the page's own elements); otherwise focus stays where it was.
+  const doc = h.sandbox.document;
+  const roots = () => Object.values(h.els);
+  const inPage = (n) => { for (let p = n; p; p = p.parentNode) { if (roots().includes(p)) return true; } return false; };
+  const page = { doc, dialog: h.els['request-filesystem-credentials-dialog'], focus: (n) => { if (inPage(n)) doc.activeElement = n; } };
+  updates.page = page;
+  if (jq) jq.page = page;
   await flush(); await flush();
   const warnings = h.els['cu-plugin-warnings'];
   const api = {

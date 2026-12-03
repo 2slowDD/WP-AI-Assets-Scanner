@@ -378,3 +378,56 @@ test('a re-draw does not move focus when it was outside the control', async () =
   b.updates.fail({ errorCode: 'download_failed', errorMessage: '' });
   assert.strictEqual(doc.activeElement, elsewhere);
 });
+
+// Core's credentials dialog (the host needs FTP details) returns focus, when it closes, to the
+// element it stored when it opened. The control's own focus rule decides where that is.
+['step1', 'step4'].forEach((where) => {
+  const ftpBoot = () => boot({ detect: [P.missingAjax()], localStorage: { drspeed_aias_result: CACHED_RESULT }, updates: { ftp: true } });
+  const hostOf = (b) => (where === 'step4' ? b.card() : b.row());
+
+  test(`after Proceed in core's credentials dialog, focus returns to the status line while the install runs (${where})`, async () => {
+    const b = await ftpBoot();
+    const doc = b.h.sandbox.document;
+    const status = focusable(b, statusOf(hostOf(b)));
+    const btn = b.button(where);
+    doc.activeElement = btn;
+    btn.click();
+    assert.strictEqual(doc.activeElement, dialog(b), 'the dialog has focus while it is open');
+    assert.strictEqual(b.updates.running, null, 'the install waits in core\'s queue');
+    b.updates.proceedCredentials();
+    assert.strictEqual(b.updates.running && b.updates.running.action, 'install-plugin', 'the install runs after Proceed');
+    assert.strictEqual(b.status(where), 'Installing Code Unloader…');
+    assert.strictEqual(b.button(where).disabled, true);
+    assert.strictEqual(doc.activeElement, status, 'focus is back on the status line');
+  });
+
+  test(`after Cancel in core's credentials dialog, focus returns to the re-drawn install button (${where})`, async () => {
+    const b = await ftpBoot();
+    const doc = b.h.sandbox.document;
+    focusable(b, statusOf(hostOf(b)));
+    const btn = b.button(where);
+    doc.activeElement = btn;
+    btn.click();
+    b.updates.cancelDialog();
+    assert.strictEqual(b.status(where), 'Install didn\'t finish.');
+    const again = b.button(where);
+    assert.notStrictEqual(again, btn, 'the button was re-drawn');
+    assert.strictEqual(again.disabled, false);
+    assert.strictEqual(doc.activeElement, again, 'focus is on the enabled button');
+  });
+
+  test(`a second try after Cancel returns focus to the status line after Proceed (${where})`, async () => {
+    const b = await ftpBoot();
+    const doc = b.h.sandbox.document;
+    const status = focusable(b, statusOf(hostOf(b)));
+    b.button(where).click();
+    b.updates.cancelDialog();
+    const again = b.button(where);
+    doc.activeElement = again;
+    again.click();                                       // core keeps the element it stored the first time
+    assert.strictEqual(doc.activeElement, dialog(b));
+    b.updates.proceedCredentials();
+    assert.strictEqual(b.status(where), 'Installing Code Unloader…');
+    assert.strictEqual(doc.activeElement, status, 'focus is back on the status line');
+  });
+});

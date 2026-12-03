@@ -1002,6 +1002,7 @@
         var rowStatus = null;
         var cardStatus = null;
         var drawn = { step1: null, step4: null };   // the button or link controls() drew last, per place
+        var dialogPlace = null;    // the place whose install click may have opened core's credentials dialog
 
         function hasFn( name ) {
             return !! window.wp && !! window.wp.updates && typeof window.wp.updates[ name ] === 'function';
@@ -1200,11 +1201,25 @@
         // status line, else to the place itself — never out to the page.
         function keepFocus( where, was ) {
             var status = where === 'step4' ? cardStatus : rowStatus;
-            var shows = !! status && status.textContent !== '';
-            if ( was === status && shows ) return;   // the same node, still on screen: focus never left
-            var ctl = drawn[ where ];
-            var target = ( ctl && ! ctl.disabled ) ? ctl : ( shows ? status : placeOf( where ) );
+            if ( was === status && status.textContent !== '' ) return;   // the same node, still on screen: focus never left
+            var target = focusTarget( where );
             if ( target && typeof target.focus === 'function' ) target.focus();
+        }
+
+        function focusTarget( where ) {
+            var status = where === 'step4' ? cardStatus : rowStatus;
+            var ctl = drawn[ where ];
+            if ( ctl && ! ctl.disabled ) return ctl;
+            return ( !! status && status.textContent !== '' ) ? status : placeOf( where );
+        }
+
+        // Core's credentials dialog, when it closes, focuses the element it stored when it opened:
+        // the clicked button, which render() has replaced by then. Point core at the control's
+        // focus target now. Core reads it only when the dialog closes, and on Cancel only after
+        // it has fired credential-modal-cancel, so the cancel handler can point it again.
+        function returnFocusFromDialog() {
+            var target = dialogPlace ? focusTarget( dialogPlace ) : null;
+            if ( target ) window.wp.updates.$elToReturnFocusToFromCredentialsModal = window.jQuery( target );
         }
 
         function placeOf( where ) {
@@ -1269,7 +1284,9 @@
             $doc.on( 'wp-plugin-activate-error' + NS, function ( _e, r ) { if ( r && r.slug === SLUG ) onError( 'activate', r ); } );
             // The user closed core's credentials dialog: core drops the job and says which one.
             $doc.on( 'credential-modal-cancel' + NS, function ( _e, job ) {
-                if ( job && job.data && job.data.slug === SLUG && st.pending !== '' ) fail( st.pending, '' );
+                if ( ! job || ! job.data || job.data.slug !== SLUG ) return;
+                if ( st.pending !== '' ) fail( st.pending, '' );
+                returnFocusFromDialog();   // core closes the dialog right after this event
             } );
             // Core rejected a response (expired nonce, lost connection, a fatal): it shows its own
             // notice and fires no error event. While a step is pending, that is this step failing.
@@ -1279,6 +1296,8 @@
 
         function onInstallClick( event ) {
             if ( st.pending !== '' || view() !== 'A' ) return;
+            var btn = event ? ( event.currentTarget || event.target ) : null;
+            dialogPlace = ( btn && typeof btn.getAttribute === 'function' && btn.getAttribute( 'data-cu-install' ) === 'step4' ) ? 'step4' : 'step1';
             relisten();
             st.message = '';
             st.detail = '';
@@ -1291,6 +1310,7 @@
             if ( typeof window.wp.updates.maybeRequestFilesystemCredentials === 'function' ) {
                 window.wp.updates.maybeRequestFilesystemCredentials( event );
             }
+            returnFocusFromDialog();
             window.wp.updates.installPlugin( { slug: SLUG } );
         }
 
