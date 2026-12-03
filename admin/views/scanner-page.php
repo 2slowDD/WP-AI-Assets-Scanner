@@ -372,6 +372,7 @@
                 <div class="cu-guidance-card cu-guidance-card--status">
                     <h3>Code Unloader status</h3>
                     <div class="cu-cu-status-row"><span class="cu-cu-status-icon" aria-hidden="true">&#10003;</span><div><strong id="cu-cu-status-title">Checking result state</strong><p id="cu-cu-status-copy">Available actions depend on the scanned URLs.</p></div></div>
+                    <div id="cu-cu-install-host" class="cu-cu-install-host"></div>
                     <a id="cu-cu-settings-link" href="<?php echo esc_url( admin_url( 'admin.php?page=code-unloader' ) ); ?>" class="button button-secondary">View Code Unloader Settings</a>
                 </div>
                 <div class="cu-guidance-card cu-guidance-card--next">

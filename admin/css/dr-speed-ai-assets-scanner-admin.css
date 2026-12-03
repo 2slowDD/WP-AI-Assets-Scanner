@@ -1312,6 +1312,15 @@
 #drspeed-aias-app .cu-readiness-row.is-tip .cu-readiness-icon { background: #edf2f6; color: #455669; }
 #drspeed-aias-app .cu-readiness-row.is-info .cu-readiness-badge { background: #edf2f6; color: #455669; }
 #drspeed-aias-app .cu-readiness-row.is-tip .cu-readiness-badge { background: #edf2f6; color: #455669; }
+/* One-click Code Unloader control (Step 1 row and Step 4 status card). The label is long:
+   let it wrap instead of pushing the card wider than a phone screen. */
+#drspeed-aias-app .cu-cu-install-actions { margin: 10px 0 0; }
+#drspeed-aias-app .cu-cu-install-actions .button { max-width: 100%; height: auto; min-height: 30px; padding-top: 4px; padding-bottom: 4px; line-height: 1.4; white-space: normal; text-align: left; }
+#drspeed-aias-app .cu-cu-install-status,
+#drspeed-aias-app .cu-cu-install-help { margin: 6px 0 0; color: var(--cu-muted); overflow-wrap: anywhere; }
+#drspeed-aias-app .cu-cu-install-status:empty,
+#drspeed-aias-app .cu-cu-install-host:empty { display: none; }
+#drspeed-aias-app .cu-cu-install-host { margin: 10px 0; }
 #drspeed-aias-app .cu-readiness-summary {
     display: flex;
     align-items: center;
