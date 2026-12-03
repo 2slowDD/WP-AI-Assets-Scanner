@@ -91,19 +91,38 @@ class DetectPluginsCuPayloadTest extends TestCase {
         $this->assertSame( false, $data['has_active_cu_rules'], 'rules in a disabled group are not active' );
     }
 
-    public function test_a_failing_cu_repository_reports_no_push_and_keeps_the_rest_of_the_payload(): void {
+    public function test_a_failing_cu_rule_read_keeps_push_and_the_rest_of_the_payload(): void {
         class_alias( ThrowingCuRuleRepository::class, 'CodeUnloader\\Core\\RuleRepository' );
         $log = tempnam( sys_get_temp_dir(), 'drspeed-aias-log' );
         ini_set( 'error_log', $log );
 
         $data = $this->run_detect( true );
-        $this->assertSame( false, $data['can_push'] );
+        $this->assertSame( true, $data['can_push'], 'Code Unloader is active and loaded: a failed rule read must not hide Sync and Push' );
         $this->assertSame( false, $data['has_active_cu_rules'] );
         foreach ( [ 'balance', 'cu_state', 'cu_actions' ] as $key ) {
             $this->assertArrayHasKey( $key, $data );
         }
         $this->assertSame( 'active', $data['cu_state'] );
         $this->assertStringContainsString( 'rule read failed', (string) file_get_contents( $log ), 'the failure is logged server-side' );
+        @unlink( $log );
+    }
+
+    public function test_a_failing_push_check_reports_no_push_and_keeps_the_rest_of_the_payload(): void {
+        // The class lookup itself fails (a broken autoloader), so can_push() throws before any rule read.
+        spl_autoload_register( function ( $class ) {
+            if ( 'CodeUnloader\\Core\\RuleRepository' === $class ) {
+                throw new \RuntimeException( 'class lookup failed' );
+            }
+        } );
+        $log = tempnam( sys_get_temp_dir(), 'drspeed-aias-log' );
+        ini_set( 'error_log', $log );
+
+        $data = $this->run_detect( true );
+        $this->assertSame( false, $data['can_push'] );
+        $this->assertSame( false, $data['has_active_cu_rules'] );
+        $this->assertSame( 'active', $data['cu_state'] );
+        $this->assertArrayHasKey( 'balance', $data );
+        $this->assertStringContainsString( 'class lookup failed', (string) file_get_contents( $log ), 'the failure is logged server-side' );
         @unlink( $log );
     }
 }
