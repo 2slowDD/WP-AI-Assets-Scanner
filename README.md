@@ -6,7 +6,7 @@
 ![WordPress](https://img.shields.io/badge/WORDPRESS-6.2%2B-21759b?style=for-the-badge)
 ![PHP](https://img.shields.io/badge/PHP-8.0%2B-777bb4?style=for-the-badge)
 
-Find the CSS and JavaScript each WordPress page does not use. An AI scan renders every page on desktop and mobile and builds per-page rules to unload the rest, by [WPservice.pro](https://wpservice.pro).
+Find the CSS and JavaScript each WordPress page does not use. Our SaaS worker renders every page on desktop and mobile and builds per-page rules to unload the rest, by [WPservice.pro](https://wpservice.pro).
 
 This is the WordPress.org edition of the plugin (slug `dr-speed-ai-assets-scanner`). The user-facing description, the external-services disclosure and the changelog live in [`readme.txt`](readme.txt), which is what WordPress.org displays.
 
