@@ -20,6 +20,8 @@ Unload files where they aren't needed to speed up pages and reduce HTTP requests
 
 Most WordPress sites load every plugin's CSS and JavaScript on every page: a contact-form script on the blog, a slider stylesheet on checkout, a page-builder bundle on a plain post. AI Assets Scanner is an AI-assisted asset manager for exactly that problem. It finds the unused CSS and unused JavaScript files on each page, checks that removing them is safe, and gives you per-page dequeue rules. Applied with Code Unloader, those rules unload the files on the pages that do not need them, which is the fastest way to debloat a site and optimize CSS and JavaScript loading without touching your theme, your plugins, or the files themselves.
 
+[youtube https://youtu.be/YC_0s0cGxe0]
+
 Official plugin homepage, features, and scan credits:
 [https://wpservice.pro/our-products/ai-assets-scanner/](https://wpservice.pro/our-products/ai-assets-scanner/)
 
