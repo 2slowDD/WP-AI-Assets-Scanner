@@ -89,6 +89,7 @@ class SyncDeviceCoverageHandlersTest extends TestCase {
         WP_Mock::userFunction( 'get_option' )->andReturnUsing( fn( $name, $default = false ) => array_key_exists( $name, $this->options ) ? $this->options[ $name ] : $default );
         WP_Mock::userFunction( 'update_option' )->andReturnUsing( function ( $name, $value ) { $this->options[ $name ] = $value; return true; } );
         WP_Mock::userFunction( 'delete_option' )->andReturnUsing( function ( $name ) { unset( $this->options[ $name ] ); return true; } );
+        WP_Mock::userFunction( 'wp_cache_delete' )->andReturn( true );
         WP_Mock::userFunction( 'wp_send_json_success' )->andReturnUsing( function ( $data ) { $this->captured = $data; } );
         WP_Mock::userFunction( 'wp_send_json_error' )->andReturnUsing( function ( $data ) { $this->error = $data; } );
     }

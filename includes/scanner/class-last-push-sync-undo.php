@@ -49,6 +49,9 @@ class LastPushSyncUndo {
      * run (r3 L3): store_from_summary() closes any open run, so the run must not go through it.
      */
     public function write_run( array $run ): void {
+        // The rows this run ended (spec 2026-12-29 §5, step 6). No key without one: the record then
+        // reads as 1.9.15 wrote it.
+        $ended = array_column( $run['ended'] ?? array(), 'row' );
         update_option(
             self::OPTION,
             array(
@@ -64,9 +67,38 @@ class LastPushSyncUndo {
                     'aggressive'      => absint( $run['counts']['appended_aggressive'] ?? 0 ),
                     'already_present' => absint( $run['counts']['already_present'] ?? 0 ),
                 ),
-            ),
+            ) + ( array() === $ended ? array() : array( 'ended' => $ended ) ),
             false
         );
+    }
+
+    /**
+     * Write one ended row back into Code Unloader. Undo's way, also used by a Sync that finds its
+     * run closed right after a delete. The caller clears Code Unloader's stored lists afterwards.
+     *
+     * @param mixed $saved One entry of the record's `ended` (untrusted, checked field by field).
+     * @return string 'restored' | 'present' (it is there already) | 'off' (its group is switched off,
+     *                so only the group's copy is put back) | 'failed'
+     */
+    public function put_back( string $repo, $saved ): string {
+        $row = RemovalReview::restorable( $saved, RemovalReview::host( get_home_url() ) );
+        if ( null === $row ) {
+            return 'failed';
+        }
+        if ( null !== $repo::find_duplicate( $row ) ) {
+            return 'present';
+        }
+        CuCache::forget_group( $row['group_id'] );
+        $group = $repo::get_group( $row['group_id'] );
+        if ( ! is_object( $group ) ) {
+            return 'failed'; // The owner deleted the group: never bring a rule back without it.
+        }
+        $off    = empty( $group->enabled );
+        $result = $off ? $repo::create_group_item( $row['group_id'], $row ) : $repo::create_rule( $row );
+        if ( \is_wp_error( $result ) || (int) $result < 1 ) {
+            return 'failed';
+        }
+        return $off ? 'off' : 'restored';
     }
 
     public function state_for_ui(): array {
@@ -99,18 +131,29 @@ class LastPushSyncUndo {
             return new \WP_Error( 'drspeed_aias_no_undo_manifest', 'No push/sync operation is available to undo.' );
         }
 
+        // The removals this operation ended come back FIRST: nothing that can fail stands before them
+        // (spec 2026-12-29 §5). A second press after a failed delete finds them present and goes on.
+        $back = array( 'restored' => 0, 'present' => 0, 'off' => 0, 'failed' => 0 );
+        foreach ( $manifest['ended'] as $saved ) {
+            $back[ $this->put_back( $repo, $saved ) ]++;
+        }
+
         $deleted = 0;
         $skipped = 0;
 
         foreach ( $manifest['rule_ids'] as $rule_id ) {
             $rule_id = (int) $rule_id;
 
+            // Code Unloader never clears this copy, so with a persistent object cache a rule the owner
+            // deleted still "exists", its delete fails and Undo would stop for good.
+            CuCache::forget_rule( $rule_id );
             if ( is_callable( array( $repo, 'get_rule' ) ) && null === $repo::get_rule( $rule_id ) ) {
                 $skipped++;
                 continue;
             }
 
             if ( false === $repo::delete_rule( $rule_id ) ) {
+                CuCache::forget_lists(); // The rows put back above are in force at once.
                 return new \WP_Error( 'drspeed_aias_rule_delete_failed', 'Undo could not remove a Code Unloader rule. Please retry after checking Code Unloader.' );
             }
 
@@ -121,12 +164,14 @@ class LastPushSyncUndo {
 
         foreach ( $manifest['created_group_ids'] as $group_id ) {
             if ( false === $repo::update_group( (int) $group_id, array( 'enabled' => 0 ) ) ) {
+                CuCache::forget_lists();
                 return new \WP_Error( 'drspeed_aias_group_disable_failed', 'Undo removed rules but could not disable a newly created Code Unloader group. Please retry after checking Code Unloader.' );
             }
 
             $disabled++;
         }
 
+        CuCache::forget_lists();
         delete_option( self::OPTION );
         SyncRun::close_open(); // A run started while this Undo ran stops here too.
 
@@ -134,6 +179,9 @@ class LastPushSyncUndo {
             'deleted_rule_count'   => $deleted,
             'skipped_rule_count'   => $skipped,
             'disabled_group_count' => $disabled,
+            'restored_rule_count'  => $back['restored'],
+            'restored_off_count'   => $back['off'],
+            'restore_failed_count' => $back['failed'],
         );
     }
 
@@ -144,13 +192,16 @@ class LastPushSyncUndo {
             return null;
         }
 
-        $rule_ids = $this->positive_ints( $raw['rule_ids'] ?? array() );
+        $rule_ids = $this->positive_ints( is_array( $raw['rule_ids'] ?? null ) ? $raw['rule_ids'] : array() );
+        $ended    = is_array( $raw['ended'] ?? null ) ? array_values( $raw['ended'] ) : array();
 
-        if ( empty( $rule_ids ) ) {
+        // A Sync that only ended removals is a change to undo as well.
+        if ( empty( $rule_ids ) && empty( $ended ) ) {
             return null;
         }
 
         return array(
+            'ended'             => $ended,
             'operation'         => in_array( $raw['operation'] ?? '', array( 'push', 'sync' ), true ) ? (string) $raw['operation'] : 'sync',
             'created_at'        => sanitize_text_field( (string) ( $raw['created_at'] ?? '' ) ),
             'rule_ids'          => $rule_ids,
