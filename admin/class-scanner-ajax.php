@@ -42,6 +42,7 @@ class ScannerAjax {
             'drspeed_aias_push_to_cu',
             'drspeed_aias_sync_to_cu',
             'drspeed_aias_undo_last_push_sync',
+            'drspeed_aias_removals_state',
             'drspeed_aias_check_job',
             'drspeed_aias_export_history',
             'drspeed_aias_delete_history',
@@ -2144,6 +2145,27 @@ class ScannerAjax {
             error_log( '[AI Assets Scanner] sync_batched: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
             $reply( false, [ 'code' => 'error', 'message' => 'Sync failed. Check server error logs.' ] );
         }
+    }
+
+    /**
+     * What the result screen may offer or name about older removals, asked when it is shown and after
+     * each Sync or Undo (spec 2026-12-29 Rev 5.1 §5). Takes the scan's id, reads, and writes nothing.
+     */
+    public function removals_state(): void {
+        $this->check();
+        $job_id = sanitize_text_field( wp_unslash( $_POST['job_id'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified in $this->check() via check_ajax_referer().
+        $scan   = json_decode( ( new ScanHistory() )->get_json( $job_id ), true );
+        if ( ! is_array( $scan ) ) { wp_send_json_error( 'Scan data not found' ); return; }
+        $pusher = new RulePusher();
+        if ( ! $pusher->can_push() ) { wp_send_json_error( 'Code Unloader not active' ); return; }
+        try {
+            $state = ( new RemovalEnder( $pusher, $job_id, $scan, RemovalReview::host( get_home_url() ) ) )->live();
+        } catch ( \Throwable $e ) {
+            error_log( '[AI Assets Scanner] removals_state: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
+            wp_send_json_error( 'Could not read the older removals. Check server error logs.' );
+            return;
+        }
+        wp_send_json_success( $state );
     }
 
     public function undo_last_push_sync(): void {
