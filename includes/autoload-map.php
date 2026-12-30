@@ -39,6 +39,7 @@ return [
     'DrSpeedAIAS\\Scanner\\CuJsonBuilder'   => 'includes/scanner/class-cu-json-builder.php',
     'DrSpeedAIAS\\Scanner\\RatchetMerger'   => 'includes/scanner/class-ratchet-merger.php',
     'DrSpeedAIAS\\Scanner\\RemovalReview'        => 'includes/scanner/class-removal-review.php',
+    'DrSpeedAIAS\\Scanner\\RemovalEnder'         => 'includes/scanner/class-removal-ender.php',
     'DrSpeedAIAS\\Scanner\\CuCache'              => 'includes/scanner/class-cu-cache.php',
     'DrSpeedAIAS\\Scanner\\RulePusher'      => 'includes/scanner/class-rule-pusher.php',
     'DrSpeedAIAS\\Scanner\\UrlPattern'      => 'includes/scanner/class-url-pattern.php',

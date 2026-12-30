@@ -340,27 +340,43 @@ class RulePusher {
      * batch-wide rollback. A rule already present that this run added is not counted again.
      * R6/R8: once a save finds the run closed elsewhere (Push / legacy Sync / Undo in another
      * request), the batch stops; the caller reads $run->closed().
+     * With $ender the scan's endings are the last steps of the same run (spec 2026-12-29 §5): same
+     * budget, cap, mark and lock. A batch of endings only leaves the scanner groups alone — resolving
+     * them would create a missing group and set a switched-off one aside.
      *
      * @return array{processed:int,next_offset:int}|array{error:string,processed:int,next_offset:int}
      * @throws \RuntimeException if Code Unloader is not active.
      */
-    public function sync_batch( array $cu_json, int $start, float $deadline, SyncRun $run ): array {
+    public function sync_batch( array $cu_json, int $start, float $deadline, SyncRun $run, ?RemovalEnder $ender = null ): array {
         if ( ! $this->can_push() ) {
             throw new \RuntimeException( 'Code Unloader is not active or RuleRepository class not found.' );
         }
-        $repo   = $this->repo;
-        $groups = $this->resolve_sync_groups( $repo, $cu_json );
-        if ( \is_wp_error( $groups ) ) {
-            return [ 'error' => 'Group create failed: ' . $groups->get_error_message(), 'processed' => 0, 'next_offset' => $start ];
-        }
-        foreach ( $groups['ids'] as $gid ) {
-            $run->add_group( $gid, in_array( $gid, $groups['created'], true ) );
+        $repo      = $this->repo;
+        $rules     = array_values( $cu_json['rules'] );
+        $additions = count( $rules );
+        $endings   = null === $ender ? 0 : $ender->total();
+        if ( $start < $additions || 0 === $endings ) {
+            $groups = $this->resolve_sync_groups( $repo, $cu_json );
+            if ( \is_wp_error( $groups ) ) {
+                return [ 'error' => 'Group create failed: ' . $groups->get_error_message(), 'processed' => 0, 'next_offset' => $start ];
+            }
+            foreach ( $groups['ids'] as $gid ) {
+                $run->add_group( $gid, in_array( $gid, $groups['created'], true ) );
+            }
         }
 
-        $rules = array_values( $cu_json['rules'] );
-        $total = count( $rules );
+        $total = $additions + $endings;
         $i     = $start;
         while ( $i < $total ) {
+            if ( $i >= $additions ) {
+                $ender->run_one( $i - $additions, $run );
+                $i++;
+                $run->set_mark( $i );
+                if ( $run->closed() || $i - $start >= self::BATCH_MAX_RULES || $this->now() >= $deadline ) {
+                    break;
+                }
+                continue;
+            }
             $rule                = $rules[ $i ];
             $rule['device_type'] = $rule['device_type'] ?? 'all';
             $target              = 1 === $rule['group_id'] ? $groups['safe'] : $groups['aggressive'];

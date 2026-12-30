@@ -14,6 +14,7 @@ use DrSpeedAIAS\Scanner\BypassManager;
 use DrSpeedAIAS\Scanner\CuJsonBuilder;
 use DrSpeedAIAS\Scanner\EventEmitter;
 use DrSpeedAIAS\Scanner\LastPushSyncUndo;
+use DrSpeedAIAS\Scanner\RemovalEnder;
 use DrSpeedAIAS\Scanner\RemovalReview;
 use DrSpeedAIAS\Scanner\RulePusher;
 use DrSpeedAIAS\Scanner\SyncRun;
@@ -2071,6 +2072,8 @@ class ScannerAjax {
      * time-budgeted batch. The lock is released before every reply (wp_send_json_* ends the
      * request) and by a shutdown function on a fatal. A run closed elsewhere (Push / legacy
      * Sync / Undo in another request) answers run_closed and is never completed here (R6/R8).
+     * The removals this scan ends are the last steps of the same run (spec 2026-12-29 Rev 5.1 §5).
+     * Their list comes from the stored scan; nothing the browser sends can name a row.
      */
     private function sync_batched(): void {
         // REQUEST_TIME_FLOAT is set by PHP at request start, not by the request: the batch budget counts from there (D3).
@@ -2082,7 +2085,16 @@ class ScannerAjax {
             return;
         }
         register_shutdown_function( [ $lock, 'release' ], $token );
-        $reply = static function ( bool $ok, array $data ) use ( $lock, $token ): void {
+        $run   = null;
+        $ender = null;
+        $reply = static function ( bool $ok, array $data ) use ( $lock, $token, &$run, &$ender ): void {
+            if ( null !== $run && null !== $ender ) {
+                try {
+                    $ender->finish_request( $run );
+                } catch ( \Throwable $e ) {
+                    error_log( '[AI Assets Scanner] finish_request: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
+                }
+            }
             $lock->release( $token );
             $ok ? wp_send_json_success( $data ) : wp_send_json_error( $data );
         };
@@ -2096,11 +2108,19 @@ class ScannerAjax {
         if ( ! $pusher->can_push() ) { $reply( false, [ 'code' => 'error', 'message' => 'Code Unloader not active' ] ); return; }
         try {
             $decoded = $this->filter_scanned_rules( $this->filter_internal_rules( json_decode( $json, true ) ) );
-            if ( empty( $decoded['rules'] ) ) { $reply( false, [ 'code' => 'error', 'message' => 'No internal rules to sync' ] ); return; }
             $decoded['rules'] = array_values( $decoded['rules'] );
-            $total            = count( $decoded['rules'] );
+            $only_endings     = [] === $decoded['rules'];
+            $ender            = new RemovalEnder( $pusher, $job_id, $decoded, RemovalReview::host( get_home_url() ) );
+            $endings          = $ender->total();
+            // Without rules of its own a scan is synced only to load files again (§5), or to go on with its own run.
+            if ( $only_endings && ( 0 === $endings || ! ( SyncRun::is_stored_for( $job_id ) || $ender->offer()['files'] > 0 ) ) ) {
+                $reply( false, [ 'code' => 'error', 'message' => 'No internal rules to sync' ] );
+                return;
+            }
+            $total            = count( $decoded['rules'] ) + $endings;
             $offset           = min( $offset, $total );
-            [ $status, $run ] = SyncRun::resolve( $job_id, md5( (string) wp_json_encode( $decoded['rules'] ) ), $offset );
+            $steps            = 0 === $endings ? $decoded['rules'] : [ $decoded['rules'], $decoded['removals_to_end'] ];
+            [ $status, $run ] = SyncRun::resolve( $job_id, md5( (string) wp_json_encode( $steps ) ), $offset );
             if ( null === $run ) {
                 $reply( false, 'run_closed' === $status ? $run_closed : [ 'code' => $status, 'message' => 'The scan\'s rules changed; starting again.' ] );
                 return;
@@ -2109,12 +2129,17 @@ class ScannerAjax {
             // R9: a joined run always starts at its mark. The client offset decides start / join /
             // rules_changed / run_closed in resolve() but never moves the start, so a stale or
             // forged offset cannot skip rules (for an honest client next_offset == mark anyway).
-            $step = $pusher->sync_batch( $decoded, $run->mark(), $started + RulePusher::BATCH_BUDGET_S, $run );
+            $step = $pusher->sync_batch( $decoded, $run->mark(), $started + RulePusher::BATCH_BUDGET_S, $run, $ender );
             if ( isset( $step['error'] ) ) { $reply( false, [ 'code' => 'error', 'message' => $step['error'] ] ); return; }
             if ( $run->closed() ) { $reply( false, $run_closed ); return; }
             $done = $step['next_offset'] >= $total;
             if ( $done ) { $run->complete(); }
-            $reply( true, [ 'total' => $total, 'next_offset' => $step['next_offset'], 'done' => $done, 'run' => $run->totals(), 'undo_state' => ( new LastPushSyncUndo() )->state_for_ui() ] );
+            $data = [ 'total' => $total, 'next_offset' => $step['next_offset'], 'done' => $done, 'run' => $run->totals(), 'undo_state' => ( new LastPushSyncUndo() )->state_for_ui(), 'endings' => $endings ];
+            if ( $done && $endings > 0 ) {
+                $ender->finish_request( $run ); // Before the report: it reads Code Unloader's rule list.
+                $data['removals'] = $ender->report( $run, $only_endings );
+            }
+            $reply( true, $data );
         } catch ( \Throwable $e ) {
             error_log( '[AI Assets Scanner] sync_batched: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
             $reply( false, [ 'code' => 'error', 'message' => 'Sync failed. Check server error logs.' ] );
