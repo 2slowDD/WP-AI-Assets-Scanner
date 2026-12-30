@@ -1,0 +1,77 @@
+{
+ "status": "complete",
+ "completed": 1,
+ "total": 1,
+ "pages": [
+  {
+   "url": "https://site.test/page-1",
+   "status": "done",
+   "assets": [
+    {
+     "handle": "file-1",
+     "type": "style",
+     "delayed_by": null,
+     "desktop": {
+      "loaded": true,
+      "coverage": 0.001,
+      "bucket": "needed"
+     },
+     "mobile": {
+      "loaded": true,
+      "coverage": 0.001,
+      "bucket": "needed"
+     },
+     "admit_source": "needed"
+    },
+    {
+     "handle": "file-2",
+     "type": "style",
+     "delayed_by": null,
+     "desktop": {
+      "loaded": true,
+      "coverage": 0,
+      "bucket": "aggressive"
+     },
+     "mobile": {
+      "loaded": true,
+      "coverage": 0,
+      "bucket": "aggressive"
+     },
+     "admit_source": "coverage_zero"
+    },
+    {
+     "handle": "file-3",
+     "type": "style",
+     "delayed_by": null,
+     "desktop": {
+      "loaded": true,
+      "coverage": 0,
+      "bucket": "aggressive"
+     },
+     "mobile": {
+      "loaded": true,
+      "coverage": 0,
+      "bucket": "aggressive"
+     },
+     "admit_source": "coverage_zero"
+    }
+   ],
+   "dep_protected_urls": {
+    "desktop": [],
+    "mobile": []
+   },
+   "bisect_budget_hits": 0,
+   "deadline_bail_count": 0,
+   "residual_after_setup_ms": null,
+   "et_setup_starved": false,
+   "continuation_needed": false,
+   "phase_a_demotions": 0,
+   "safe_handles_validated": 0,
+   "challenge_unverifiable_devices": []
+  }
+ ],
+ "flags": {
+  "combine_asymmetric_absent_enabled": true,
+  "visual_diff_enabled": true
+ }
+}
