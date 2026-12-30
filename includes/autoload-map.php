@@ -38,6 +38,7 @@ return [
     'DrSpeedAIAS\\Scanner\\EventEmitter'    => 'includes/scanner/class-event-emitter.php',
     'DrSpeedAIAS\\Scanner\\CuJsonBuilder'   => 'includes/scanner/class-cu-json-builder.php',
     'DrSpeedAIAS\\Scanner\\RatchetMerger'   => 'includes/scanner/class-ratchet-merger.php',
+    'DrSpeedAIAS\\Scanner\\RemovalReview'        => 'includes/scanner/class-removal-review.php',
     'DrSpeedAIAS\\Scanner\\RulePusher'      => 'includes/scanner/class-rule-pusher.php',
     'DrSpeedAIAS\\Scanner\\UrlPattern'      => 'includes/scanner/class-url-pattern.php',
     'DrSpeedAIAS\\Scanner\\LastPushSyncUndo' => 'includes/scanner/class-last-push-sync-undo.php',

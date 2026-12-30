@@ -7,6 +7,9 @@ class CuJsonBuilder {
     private const VERSION         = '1.4.1'; // Code Unloader import format version
     private const GROUP_SAFE      = 1;
     private const GROUP_AGGRESSIVE = 2;
+    /** The scanner groups' names in Code Unloader: how a Sync finds them again. */
+    public const NAME_SAFE       = 'AA Scanner — Safe';
+    public const NAME_AGGRESSIVE = 'AA Scanner — Aggressive';
 
     // Phase 2a asymmetric-absent → per-device safe emit. DISABLED 2026-06-04.
     // An ET-rescan desktop cold-pass can spuriously report a present+used asset
@@ -54,7 +57,7 @@ class CuJsonBuilder {
             // third-party (Railway) input (Rule 1): is_array guard, cast device/
             // reason to string, allowlist {desktop,mobile}; missing/malformed →
             // not blocked (D5 safety: emit proceeds). Mirrors scanner-ajax:603-624.
-            $blocked = $this->blocked_devices( $page['broken_devices'] ?? null );
+            $blocked = self::blocked_devices( $page['broken_devices'] ?? null );
             // FU-ABSENT-SAFE: page-level interception evidence (spec §2.1 — ONE
             // definition, both repos): any asset with a non-empty-string delayed_by.
             // Rule 1 defensive read of third-party (Railway) input.
@@ -113,8 +116,8 @@ class CuJsonBuilder {
             'version'     => self::VERSION,
             'exported_at' => gmdate( 'c' ),
             'groups'      => [
-                [ 'id' => self::GROUP_SAFE,       'name' => 'AA Scanner — Safe',       'description' => 'Assets confirmed not loaded on these pages' ],
-                [ 'id' => self::GROUP_AGGRESSIVE, 'name' => 'AA Scanner — Aggressive', 'description' => 'Assets loaded on these pages but tested safe to remove. A wider net than Safe; review after applying.' ],
+                [ 'id' => self::GROUP_SAFE,       'name' => self::NAME_SAFE,       'description' => 'Assets confirmed not loaded on these pages' ],
+                [ 'id' => self::GROUP_AGGRESSIVE, 'name' => self::NAME_AGGRESSIVE, 'description' => 'Assets loaded on these pages but tested safe to remove. A wider net than Safe; review after applying.' ],
             ],
             'rules' => $rules,
             // Per-page S/A/N tallies, keyed by input page index (error pages absent).
@@ -243,7 +246,7 @@ class CuJsonBuilder {
      * @param mixed $broken_devices Raw value from `$page['broken_devices']`.
      * @return array{desktop:bool,mobile:bool}
      */
-    private function blocked_devices( $broken_devices ): array {
+    public static function blocked_devices( $broken_devices ): array {
         $blocked = [ 'desktop' => false, 'mobile' => false ];
         if ( ! is_array( $broken_devices ) ) {
             return $blocked;

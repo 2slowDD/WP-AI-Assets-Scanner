@@ -1,0 +1,197 @@
+{
+  "made_by": "scanner worker e2bb1ee7, page-analyzer.js rebuildFinalAsset",
+  "rows": {
+    "used_60_both": {
+      "handle": "used-60-both",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.6,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.6,
+        "bucket": "needed"
+      },
+      "admit_source": "needed"
+    },
+    "used_exactly_25": {
+      "handle": "used-exactly-25",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.25,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.25,
+        "bucket": "needed"
+      },
+      "admit_source": "needed"
+    },
+    "used_just_above_25": {
+      "handle": "used-just-above-25",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.2501,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.2501,
+        "bucket": "needed"
+      },
+      "admit_source": "needed"
+    },
+    "used_40_mobile_only": {
+      "handle": "used-40-mobile-only",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.05,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.4,
+        "bucket": "needed"
+      },
+      "admit_source": "needed"
+    },
+    "used_16_both": {
+      "handle": "used-16-both",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.16,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.16,
+        "bucket": "needed"
+      },
+      "admit_source": "needed"
+    },
+    "kept_after_check": {
+      "handle": "kept-after-check",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.001,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.001,
+        "bucket": "needed"
+      },
+      "admit_source": "rescued"
+    },
+    "kept_desktop_only": {
+      "handle": "kept-desktop-only",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.001,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0,
+        "bucket": "aggressive"
+      },
+      "admit_source": "rescued"
+    },
+    "removable": {
+      "handle": "removable",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0,
+        "bucket": "aggressive"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0,
+        "bucket": "aggressive"
+      },
+      "admit_source": "coverage_zero"
+    },
+    "not_loaded": {
+      "handle": "not-loaded",
+      "type": "style",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": false,
+        "coverage": 0,
+        "bucket": "absent"
+      },
+      "mobile": {
+        "loaded": false,
+        "coverage": 0,
+        "bucket": "absent"
+      },
+      "admit_source": "needed"
+    },
+    "script_used_60": {
+      "handle": "script-used-60",
+      "type": "script",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.6,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.6,
+        "bucket": "needed"
+      },
+      "admit_source": "needed"
+    },
+    "script_kept": {
+      "handle": "script-kept",
+      "type": "script",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.001,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": true,
+        "coverage": 0.001,
+        "bucket": "needed"
+      },
+      "admit_source": "rescued"
+    },
+    "script_desktop_only": {
+      "handle": "script-desktop-only",
+      "type": "script",
+      "delayed_by": null,
+      "desktop": {
+        "loaded": true,
+        "coverage": 0.12,
+        "bucket": "needed"
+      },
+      "mobile": {
+        "loaded": false,
+        "coverage": 0,
+        "bucket": "absent"
+      },
+      "admit_source": "needed"
+    }
+  }
+}
