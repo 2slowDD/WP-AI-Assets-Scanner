@@ -48,6 +48,58 @@ class RulePusher {
     }
 
     /**
+     * The two current scanner groups, READ-ONLY (spec 2026-12-29 §5): exact name, highest id wins;
+     * null when there is none or when it is switched off. NULL = Code Unloader cannot be consulted.
+     *
+     * @return array{groups:array{safe:?int,aggressive:?int},names:array<int,string>,on:array<int,bool>}|null
+     */
+    public function scanner_groups(): ?array {
+        if ( ! $this->can_push() || ! method_exists( $this->repo, 'get_all_groups' ) ) {
+            return null;
+        }
+        $names = [];
+        $on    = [];
+        foreach ( ( $this->repo )::get_all_groups() as $g ) {
+            $names[ (int) $g->id ] = (string) $g->name;
+            $on[ (int) $g->id ]    = ! empty( $g->enabled );
+        }
+        $current = [];
+        foreach ( [ 'safe' => CuJsonBuilder::NAME_SAFE, 'aggressive' => CuJsonBuilder::NAME_AGGRESSIVE ] as $key => $name ) {
+            $ids             = array_keys( $names, $name, true );
+            $id              = [] === $ids ? null : max( $ids );
+            $current[ $key ] = null !== $id && $on[ $id ] ? $id : null;
+        }
+        return [ 'groups' => $current, 'names' => $names, 'on' => $on ];
+    }
+
+    /**
+     * scanner_groups() plus every active rule (`rules`); NULL = Code Unloader cannot be consulted.
+     *
+     * The rows of the two current groups are read from the table: on a site with a persistent object
+     * cache get_all_rules() can lack every rule written since Code Unloader last cleared its stored
+     * list, and the next Sync brings those rules into force. Nothing is written or cleared here.
+     */
+    public function scanner_state(): ?array {
+        $groups = $this->scanner_groups();
+        if ( null === $groups || ! method_exists( $this->repo, 'get_all_rules' ) ) {
+            return null;
+        }
+        $rules = ( $this->repo )::get_all_rules();
+        if ( method_exists( $this->repo, 'get_rules_filtered' ) ) {
+            $current = array_filter( $groups['groups'] );
+            $rules   = array_filter( $rules, static fn( $r ) => ! in_array( (int) ( $r->group_id ?? 0 ), $current, true ) );
+            foreach ( $current as $id ) {
+                foreach ( ( $this->repo )::get_rules_filtered( [ 'group_id' => $id ], PHP_INT_MAX )['rows'] as $row ) {
+                    $row->group_enabled = 1;
+                    $rules[]            = $row;
+                }
+            }
+            usort( $rules, static fn( $a, $b ) => (int) $a->id <=> (int) $b->id );
+        }
+        return $groups + [ 'rules' => $rules ];
+    }
+
+    /**
      * Count, per url_pattern, how many of this scan's rules Code Unloader ALREADY has.
      *
      * This is the same question sync() answers at write time via find_duplicate() —

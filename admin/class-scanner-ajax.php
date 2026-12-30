@@ -14,6 +14,7 @@ use DrSpeedAIAS\Scanner\BypassManager;
 use DrSpeedAIAS\Scanner\CuJsonBuilder;
 use DrSpeedAIAS\Scanner\EventEmitter;
 use DrSpeedAIAS\Scanner\LastPushSyncUndo;
+use DrSpeedAIAS\Scanner\RemovalReview;
 use DrSpeedAIAS\Scanner\RulePusher;
 use DrSpeedAIAS\Scanner\SyncRun;
 use DrSpeedAIAS\Scanner\SyncRunLock;
@@ -21,6 +22,9 @@ use DrSpeedAIAS\Scanner\SyncRunLock;
 class ScannerAjax {
     /** 1.9.14 — Push refuses a scan with more rules than this (spec 2026-12-01 §4.4, D2); Sync batches instead. */
     public const PUSH_MAX_RULES = 120;
+
+    /** What a stored scan holds about older removals: row ids of this site, never part of a download or an export. */
+    private const REMOVAL_LISTS = [ 'removals_to_end', 'removals_unproven', 'removals_ended' ];
 
     public function register(): void {
         $actions = [
@@ -1565,6 +1569,13 @@ class ScannerAjax {
         // (FU-AAS-DEDUPE-READS-ALL-CU-RULES, F-THRU-TIME).
         $cu_rules_active = $this->settings()->get_omit_cu_bypass();
 
+        // Older removals this scan speaks against (spec 2026-12-29 Rev 5.1). With the rules active a
+        // removed file cannot load, so there is nothing to compare. Credits, the summary line and
+        // "already present" never see these lists.
+        if ( ! $cu_rules_active ) {
+            $cu_json += $this->removals_of_scan( $cu_json['rules'], $pages_raw, $job_id );
+        }
+
         // Result-truth: ask "does CU already have this rule?" HERE, on the post-ratchet
         // cu_json, instead of at Sync time. NULL means CU could not be consulted.
         $already_by_pattern = $cu_rules_active
@@ -1887,13 +1898,45 @@ class ScannerAjax {
         wp_send_json_success();
     }
 
+    /**
+     * The removals a Sync of this scan would end, and those the screen only names. Read-only. Never
+     * costs the customer the result: on any failure the scan is stored without them.
+     *
+     * @return array<string,array<int,array>> Only the lists that are not empty, so a scan without any is stored as before.
+     */
+    private function removals_of_scan( array $rules, array $pages, string $job_id ): array {
+        try {
+            $started = RemovalReview::scan_time( ( new ScanHistory() )->get_all(), $job_id );
+            $state   = null === $started ? null : ( new RulePusher() )->scanner_state();
+            return null === $state ? [] : array_filter( RemovalReview::build( $state, $pages, $rules, $started ) );
+        } catch ( \Throwable $e ) {
+            error_log( '[AI Assets Scanner] removals_of_scan: ' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Intentional production logging: detail withheld from browser, written to server error log only.
+            return [];
+        }
+    }
+
+    /** A stored scan without the lists that hold row ids of this site. Byte for byte the stored one when it has none. */
+    private static function without_removal_lists( string $json ): string {
+        if ( ! str_contains( $json, '"removals_' ) ) {
+            return $json;
+        }
+        $scan = json_decode( $json ); // Objects, so an empty {} stays one.
+        if ( ! is_object( $scan ) ) {
+            return $json;
+        }
+        foreach ( self::REMOVAL_LISTS as $key ) {
+            unset( $scan->{$key} );
+        }
+        return (string) wp_json_encode( $scan, JSON_PRETTY_PRINT );
+    }
+
     public function download_json(): void {
         check_ajax_referer( 'drspeed_aias_nonce', 'nonce' );
         if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Forbidden' );
         $raw    = sanitize_text_field( wp_unslash( $_GET['job_id'] ?? '' ) );
         $job_id = (string) preg_replace( '/[^A-Za-z0-9._-]/', '', $raw );
         if ( '' === $job_id ) { wp_die( 'Not found' ); }
-        $json   = ( new ScanHistory() )->get_json( $job_id );
+        $json   = self::without_removal_lists( ( new ScanHistory() )->get_json( $job_id ) );
         if ( ! $json ) { wp_die( 'Not found' ); }
         header( 'Content-Type: application/json' );
         header( 'Content-Disposition: attachment; filename="drspeed-aias-' . $job_id . '.json"' );
@@ -2214,7 +2257,7 @@ class ScannerAjax {
                 $missing_snapshots[] = $safe;
                 continue;
             }
-            $zip->addFromString( 'scans/' . $safe . '.json', $snapshot );
+            $zip->addFromString( 'scans/' . $safe . '.json', self::without_removal_lists( $snapshot ) );
         }
 
         $readme  = 'AI Assets Scanner v' . DRSPEED_AIAS_VERSION . "\n";
