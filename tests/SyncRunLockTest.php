@@ -60,5 +60,6 @@ class SyncRunLockTest extends TestCase {
         $names = require dirname( __DIR__ ) . '/includes/names.php';
         $this->assertArrayHasKey( 'drspeed_aias_sync_run', $names['options'] );
         $this->assertArrayHasKey( 'drspeed_aias_sync_run_lock', $names['options'] );
+        $this->assertArrayHasKey( 'drspeed_aias_sync_run_closed', $names['options'] );
     }
 }

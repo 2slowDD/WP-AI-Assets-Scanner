@@ -66,7 +66,6 @@ final class RemovalEnder {
         $noted = $run->ending( $id );
         if ( null === $fresh && null !== $noted ) {
             // A request ended between the delete and the mark: this run did end the row.
-            $run->touch();
             $run->finish_ending( $id, $this->leaves_copy( $noted['row'] ) );
             return;
         }
@@ -84,7 +83,7 @@ final class RemovalEnder {
         $row = RemovalReview::copy_of( $fresh );
         $run->note_ending( $id, $row, $loads );
         if ( ! $run->persist() ) { // Not written: no row is deleted that no record holds.
-            $run->drop_ending( $id );
+            $this->give_up( $entry, 0, $run );
             return;
         }
 
@@ -96,9 +95,8 @@ final class RemovalEnder {
                 $this->give_up( $entry, 0, $run );
                 return;
             }
-            if ( $side > 0 && ! $run->persist() ) { // Closed before the old row went: it is still there.
-                $this->take_back( $side, $run );
-                $run->drop_ending( $id );
+            if ( $side > 0 && ! $run->persist() ) { // The old row is still there.
+                $this->give_up( $entry, $side, $run );
                 return;
             }
         }
@@ -107,11 +105,10 @@ final class RemovalEnder {
             $this->give_up( $entry, $side, $run );
             return;
         }
-        $run->touch();
         $run->finish_ending( $id, true );
-        if ( ! $run->persist() ) { // An Undo or a Push came in between and could not know of this delete.
+        if ( ! $run->persist() ) { // An Undo or a Push came in between and could not know of this delete, or the save failed.
             ( new LastPushSyncUndo() )->put_back( $repo, $row );
-            $this->take_back( $side, $run );
+            $this->give_up( $entry, $side, $run );
             return;
         }
         $run->finish_ending( $id, $this->leaves_copy( $row ) );
@@ -119,13 +116,12 @@ final class RemovalEnder {
 
     /**
      * What every request does once at its end, before the lock goes: clear Code Unloader's stored
-     * lists when rows were written, and note in the stored scan which entries are done. The two
-     * lists themselves never change, so the fingerprint, the total and the mark keep their meaning.
+     * lists, and note in the stored scan which entries are done. The lists are cleared also when this
+     * request wrote no row: an earlier one can have been cut off right after it did. The two lists of
+     * the scan never change, so the fingerprint, the total and the mark keep their meaning.
      */
     public function finish_request( SyncRun $run ): void {
-        if ( $run->touched() ) {
-            CuCache::forget_lists();
-        }
+        CuCache::forget_lists();
         $new = [];
         foreach ( $run->ended() as $ending ) {
             if ( $ending['done'] && ! isset( $this->done[ $ending['id'] ] ) ) {
@@ -274,9 +270,16 @@ final class RemovalEnder {
                 break;
             }
             $scan = '' === $job_id ? null : json_decode( $history->get_json( $job_id ), true );
-            if ( is_array( $scan ) ) {
-                $newer[] = RemovalReview::removed_by( $scan['rules'] ?? null );
+            if ( ! is_array( $scan ) ) {
+                continue;
             }
+            // An Extra Time scan carries the rules of pages it never looked at: no answer about those.
+            $rules = is_array( $scan['rules'] ?? null ) ? $scan['rules'] : [];
+            $pages = $scan['scanned_patterns'] ?? null;
+            if ( is_array( $pages ) ) {
+                $rules = array_filter( $rules, static fn( $rule ) => is_array( $rule ) && in_array( $rule['url_pattern'] ?? null, $pages, true ) );
+            }
+            $newer[] = RemovalReview::removed_by( $rules );
         }
         return $newer;
     }
@@ -319,6 +322,7 @@ final class RemovalEnder {
         }
     }
 
+    /** The row stays, or is back: text 8 names its file. (A run closed by an Undo or a Push answers without any text.) */
     private function give_up( array $entry, int $side, SyncRun $run ): void {
         $this->take_back( $side, $run );
         $run->drop_ending( $entry['row_id'] );
@@ -411,9 +415,10 @@ final class RemovalEnder {
      * @return array{files:int,rules:int,pages:array<int,array>,more_pages:int}
      */
     private function still_named( string $reason ): array {
-        $files = [];
-        $rules = 0;
-        $pages = [];
+        $files  = [];
+        $rules  = 0;
+        $pages  = [];
+        $ending = array_column( array_filter( $this->endings ), null, 'row_id' );
         foreach ( $this->named as $entry ) {
             if ( $reason !== $entry['reason'] ) {
                 continue;
@@ -431,9 +436,11 @@ final class RemovalEnder {
                 : 0 === $entry['group_id'] || ! empty( $this->groups()['on'][ $entry['group_id'] ] );
             if ( $holds ) {
                 $rules++;
-                $file                                     = $entry['type'] . "\n" . $entry['handle'];
-                $files[ $file ]                           = true;
-                $pages[ $entry['url_pattern'] ][ $file ] = [ 'name' => $entry['handle'], 'only' => '' ];
+                // A Sync ends this rule on the other device: what it leaves alone is the one named here.
+                $only = 'no_measurement' === $reason && isset( $ending[ $entry['row_id'] ] ) && 1 === count( $entry['devices'] ) ? $entry['devices'][0] : '';
+                $file = $entry['type'] . "\n" . $entry['handle'];
+                $files[ $file ]                          = true;
+                $pages[ $entry['url_pattern'] ][ $file ] = [ 'name' => $entry['handle'], 'only' => $only ];
             }
         }
         $shown = [];

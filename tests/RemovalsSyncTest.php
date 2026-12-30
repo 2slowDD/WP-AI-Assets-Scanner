@@ -46,7 +46,7 @@ class RemovalsSyncTest extends TestCase {
         $left = [ 'at-the-limit all', 'kept all', 'loads-now all', 'loads-on-one mobile', 'new all', 'on-mobile desktop', 'unused all' ];
         $this->assertSame( $left, self::table() );
         $this->assertSame( 'https://site.test/about', array_values( CuRepoFake::rows( [ 'asset_handle' => 'loads-now' ] ) )[0]['url_pattern'] );
-        CuRepoFake::new_request();
+        $this->new_request();
         $this->assertSame( $left, self::table( CuRepoFake::get_all_rules() ), 'in force on the next page view' );
         $this->assertSame( [ 4, 7, true ], [ $done['endings'], $done['total'], $done['done'] ] );
         $this->assertSame( [ 2, 1 ], [ $done['run']['appended_aggressive'], $done['run']['already_present'] ], 'two of the scan\'s own rules; the row for the other device is no new rule' );
@@ -151,6 +151,20 @@ class RemovalsSyncTest extends TestCase {
         $this->scan( 'c', [ $this->page_row( [ 'file' => 'removable' ] ) ], $this->start + 60 );
         $this->assertSame( [ 1, 0 ], [ ( $done = self::last( $this->sync( 'b' ) )['removals'] )['left_newer'], $done['left_changed'] ] );
         $this->assertSame( [ 'file all' ], self::table() );
+    }
+
+    /** T9 — a newer Extra Time scan of another page carries this page's rules along; it never looked at this page, so it is no answer. */
+    public function test_a_newer_scan_of_another_page_is_no_answer(): void {
+        $this->old_rule( 'file', $this->aggr );
+        $other = 'https://site.test/other/';
+        $extra = [ 'extra_time_charged' => true ];
+        $this->scan( 'a', [ $this->page_row( [ 'file' => 'removable' ] ), $this->page_row( [ 'more' => 'removable' ], [], $other ) ] );
+        $this->scan( 'b', [ $this->page_row( [ 'file' => 'used_60_both' ], $extra ) ], $this->start + 60 );
+        $c = $this->scan( 'c', [ $this->page_row( [ 'more' => 'removable' ], $extra, $other ) ], $this->start + 120 );
+        $this->assertContains( 'file all', self::table( $c['rules'] ), 'its list does carry the file along' );
+        $this->assertSame( 1, $this->live_files( 'b' ) );
+        $this->sync( 'b' );
+        $this->assertSame( [], self::table() );
     }
 
     /** T9 — a scan that is no longer in the history ends nothing. */
@@ -271,6 +285,126 @@ class RemovalsSyncTest extends TestCase {
         }
     }
 
+    /** Three endings, one of them for one device: what the two tests below disturb at every moment. */
+    private function three_endings(): void {
+        $this->options = [];
+        $this->boot();
+        foreach ( [ 'a', 'b', 'c' ] as $handle ) { $this->old_rule( $handle, $this->aggr ); }
+        $this->scan( 'job-1', [ $this->page_row( [ 'a' => 'used_60_both', 'b' => 'used_40_mobile_only', 'c' => 'used_60_both' ] ) ] );
+    }
+
+    /** No row is deleted that no record holds. */
+    private function assert_nothing_lost( string $when ): void {
+        $held = array_column( $this->undo_record()['ended'] ?? [], 'asset_handle' );
+        $rows = array_column( array_filter( CuRepoFake::$rules, static fn( $r ) => 'all' === $r['device_type'] ), 'asset_handle' );
+        $this->assertSame( [], array_values( array_diff( [ 'a', 'b', 'c' ], $held, $rows ) ), "$when: deleted, and no record holds it" );
+    }
+
+    /** T11c — the whole Undo runs in another tab at every single moment of the Sync, also between a look at the run and the write that follows it. */
+    public function test_an_undo_at_every_moment(): void {
+        for ( $n = 1, $undone = 0; $n < 500; $n++ ) {
+            $this->three_endings();
+            $said         = null;
+            $this->moment = [ $n, function () use ( &$said ) { $said = $this->other_tab( fn() => $this->undo() ); } ];
+            $this->sync_step( 'job-1' );
+            if ( null === $said ) { break; } // The Sync has fewer moments than this.
+            $this->moment = null;
+            $this->assert_nothing_lost( "moment $n" );
+            if ( $said['ok'] ) {
+                $undone++;
+                $this->assertSame( [ 'a all', 'b all', 'c all' ], self::table(), "moment $n: undone, so all three stand" );
+            }
+        }
+        $this->assertLessThan( 500, $n );
+        $this->assertGreaterThan( 20, $undone, 'the Undo did meet a running Sync' );
+    }
+
+    /** T11c — a Sync that starts in another tab while an Undo runs, at every moment of it: closed, or its rules are in the record. */
+    public function test_a_sync_that_starts_while_an_undo_runs(): void {
+        for ( $n = 1, $closed = 0, $went_on = 0; $n < 200; $n++ ) {
+            $this->three_endings();
+            $this->sync( 'job-1' );
+            $this->scan( 'job-2', [ $this->page_row( [ 'x' => 'removable', 'y' => 'removable' ] ) ], $this->start + 60 );
+            $first        = null;
+            $this->moment = [ $n, function () use ( &$first ) {
+                $first = $this->other_tab( function () { $this->slow = true; return $this->sync_step( 'job-2' ); } );
+            } ];
+            $this->undo();
+            if ( null === $first ) { break; }
+            $this->assertSame( [ true, 1 ], [ $first['ok'], $first['data']['next_offset'] ], "moment $n" );
+            $held = $this->undo_record()['rule_ids'] ?? [];
+            $more = $this->sync_step( 'job-2', 1 );
+            if ( ! $more['ok'] ) {
+                $closed++;
+                continue;
+            }
+            $went_on++;
+            $this->assertCount( 1, $held, "moment $n: it goes on, and its first rule can be undone" );
+        }
+        $this->assertLessThan( 200, $n );
+        $this->assertGreaterThan( 0, $closed, 'started between the two looks of the Undo' );
+        $this->assertGreaterThan( 0, $went_on );
+    }
+
+    /** T11c — another tab changes one of the two records right after this request saved them: what the database holds counts, not what this request remembers. */
+    public function test_only_what_the_database_holds_counts(): void {
+        $run   = SyncRun::OPTION;
+        $undo  = 'drspeed_aias_last_push_sync_undo';
+        $cases = [
+            'nobody came in between'                 => [ $run, [], [ true, false ] ],
+            'another run stands there'               => [ $run, [ 'run_id' => 'another' ], [ false, true ] ],
+            'run record without the ended row'       => [ $run, [ 'ended' => [] ], [ false, false ] ],
+            'run record without the row written'     => [ $run, [ 'rule_ids' => [] ], [ false, false ] ],
+            'Undo record of another scan'            => [ $undo, [ 'job_id' => 'job-2' ], [ false, false ] ],
+            'Undo record without the ended row'      => [ $undo, [ 'ended' => [] ], [ false, false ] ],
+            'Undo record without the row written'    => [ $undo, [ 'rule_ids' => [] ], [ false, false ] ],
+        ];
+        foreach ( $cases as $name => [ $option, $change, $expected ] ) {
+            $this->options = [];
+            $this->boot();
+            [ , $mine ] = SyncRun::resolve( 'job-1', 'hash', 0 );
+            $mine->note_ending( 7, [ 'asset_handle' => 'a' ], [ 'desktop' ] );
+            $mine->note_side_rule( 9 );
+            $this->after_save[ $run ] = [ 1, function () use ( $option, $change ) { $this->options[ $option ] = array_merge( $this->options[ $option ], $change ); } ];
+            $this->assertSame( $expected, [ $mine->persist(), $mine->closed() ], $name );
+            $this->assertSame( [], $this->after_save, "$name: the other tab did run" );
+        }
+    }
+
+    /** A request of a run that was closed and started again for the same scan writes nothing more. */
+    public function test_two_runs_of_one_scan_are_told_apart(): void {
+        [ , $old ] = SyncRun::resolve( 'job-1', 'hash', 0 );
+        SyncRun::close_open();
+        [ $said, $new ] = SyncRun::resolve( 'job-1', 'hash', 0 );
+        $new->note_ending( 7, [ 'asset_handle' => 'a' ], [ 'desktop' ] );
+        $old->note_ending( 8, [ 'asset_handle' => 'b' ], [ 'desktop' ] );
+        $this->assertSame( [ 'start', true, false, true ], [ $said, $new->persist(), $old->persist(), $old->closed() ] );
+        $this->assertSame( [ 'a' ], array_column( $this->undo_record()['ended'], 'asset_handle' ) );
+    }
+
+    /** A save the database refuses, each one in turn: the row stays or comes back, and the screen names its file. */
+    public function test_a_save_the_database_refuses(): void {
+        foreach ( [ 'drspeed_aias_last_push_sync_undo', SyncRun::OPTION ] as $option ) {
+            for ( $n = SyncRun::OPTION === $option ? 2 : 1, $named = 0; $n < 100; $n++ ) { // Without its first save a run does not start.
+                $this->three_endings();
+                $this->refuse_save[ $option ] = [ $n ];
+                $reply = $this->sync_step( 'job-1' );
+                if ( [ $n ] !== array_filter( [ $n ], fn( $x ) => [] === $this->refuse_save[ $option ] ) ) { break; }
+                $this->assert_nothing_lost( "$option, save $n" );
+                $failed = self::names( $reply['data']['removals']['failed'] );
+                $named += count( $failed );
+                $this->assertCount( 3 - count( $failed ), $this->undo_record()['ended'] ?? [], "$option, save $n: " . implode( ', ', $failed ) );
+                $this->undo();
+                $this->assertSame( [ 'a all', 'b all', 'c all' ], self::table(), "$option, save $n, then Undo" );
+            }
+            $this->assertGreaterThan( 2, $named, "$option: a refused save did reach the endings" );
+        }
+        $this->three_endings();
+        $this->refuse_save['drspeed_aias_last_push_sync_undo'] = [ 0 ];
+        $reply = $this->sync_step( 'job-1' );
+        $this->assertSame( [ [ 'a all', 'b all', 'c all' ], [ 'a', 'b', 'c' ], 0 ], [ self::table(), self::names( $reply['data']['removals']['failed'] ), $reply['data']['removals']['loads']['files'] ] );
+    }
+
     /** T11c — a Sync of the old kind in another tab closes the run and takes nothing back itself: the row for both devices stands alone again. */
     public function test_a_single_sync_in_another_tab(): void {
         $this->old_rule( 'a', $this->aggr );
@@ -357,6 +491,19 @@ class RemovalsSyncTest extends TestCase {
         $this->assertSame( [ 'file all' ], self::table() );
     }
 
+    /** T14b — the request is killed right after the last addition: the repeated one puts that rule in force. */
+    public function test_an_added_rule_is_in_force_after_a_kill(): void {
+        CuRepoFake::$persistent = true;
+        $this->old_rule( 'file', $this->aggr );
+        $this->scan( 'job-1', [ $this->page_row( [ 'new' => 'removable' ] ) ] );
+        CuRepoFake::warm();
+        CuRepoFake::$on['after_create'] = fn() => $this->kill();
+        $this->assertNull( $this->sync_step( 'job-1' ) );
+        $this->sync( 'job-1' );
+        $this->new_request();
+        $this->assertSame( [ 'file all', 'new all' ], self::table( CuRepoFake::get_all_rules() ) );
+    }
+
     /** T14b — with a persistent cache a Sync with additions only puts its rule in force at once. */
     public function test_an_added_rule_is_in_force_at_once(): void {
         CuRepoFake::$persistent = true;
@@ -366,7 +513,7 @@ class RemovalsSyncTest extends TestCase {
         CuRepoFake::warm();
         $this->sync( 'job-1' );
         foreach ( [ 'cdunloader_all_rules', 'cdunloader_rules_count', 'cdunloader_distinct_url_patterns' ] as $key ) { $this->assertArrayNotHasKey( $key, CuRepoFake::$cache ); }
-        CuRepoFake::new_request();
+        $this->new_request();
         $this->assertSame( [ 'file all', 'new all' ], self::table( CuRepoFake::get_all_rules() ) );
     }
 
@@ -396,16 +543,17 @@ class RemovalsSyncTest extends TestCase {
     public function test_only_the_stored_and_checked_list_counts(): void {
         $id     = $this->old_rule( 'file', $this->aggr );
         $victim = $this->old_rule( 'victim', $this->aggr );
+        $elsewhere = $this->old_rule( 'victim', $this->aggr, [ 'url_pattern' => 'https://site.test/not-scanned' ] );
         $this->scan( 'job-1', [ $this->page_row( [ 'file' => 'used_60_both', 'victim' => 'removable' ] ) ] );
         $scan  = $this->stored( 'job-1' );
         $good  = $scan['removals_to_end'][0];
         $aimed = [ 'row_id' => $victim, 'handle' => 'victim' ] + $good;
         $post  = [ 'removals_to_end' => json_encode( [ $aimed ] ), 'row_ids' => [ $victim ], 'removals_ended' => [ $id ] ];
-        $scan['removals_to_end'] = [ [ 'url_pattern' => 'https://evil.test/shop' ] + $aimed, [ 'type' => 'inline_js' ] + $aimed, [ 'row_id' => 0 ] + $aimed, [ 'device' => 'tablet' ] + $aimed, 'x', $good ];
+        $scan['removals_to_end'] = [ [ 'url_pattern' => 'https://evil.test/shop' ] + $aimed, [ 'row_id' => $elsewhere, 'url_pattern' => 'https://site.test/not-scanned' ] + $aimed, [ 'type' => 'inline_js' ] + $aimed, [ 'row_id' => 0 ] + $aimed, [ 'device' => 'tablet' ] + $aimed, 'x', $good ];
         $this->options['drspeed_aias_json_job-1'] = json_encode( $scan );
         $done = $this->sync_step( 'job-1', 0, $post )['data'];
-        $this->assertSame( [ 6, true, [ 'file' ] ], [ $done['endings'], $done['done'], self::names( $done['removals']['loads'] ) ] );
-        $this->assertSame( [ 'victim all' ], self::table() );
+        $this->assertSame( [ 7, true, [ 'file' ] ], [ $done['endings'], $done['done'], self::names( $done['removals']['loads'] ) ] );
+        $this->assertSame( [ 'victim all', 'victim all' ], self::table() );
     }
 
     /** T18 — a file counts once however many rows and pages; a file another active rule still unloads is told apart; a rule with a condition is no such rule. */
@@ -438,6 +586,41 @@ class RemovalsSyncTest extends TestCase {
         $this->assertSame( [ 'exact', 'wildcard', 'older', 'half' ], self::names( $done['still_off'] ) );
     }
 
+    /** T5 — "(desktop only)" stands behind a name only when it is true on every page. */
+    public function test_a_device_is_named_only_when_it_holds_on_every_page(): void {
+        $about = [ 'url_pattern' => 'https://site.test/about' ];
+        foreach ( [ 'differs', 'same' ] as $handle ) {
+            $this->old_rule( $handle, $this->safe );
+            $this->old_rule( $handle, $this->safe, $about );
+        }
+        $this->scan( 'job-1', [
+            $this->page_row( [ 'differs' => 'kept_desktop_only', 'same' => 'kept_desktop_only' ] ),
+            $this->page_row( [ 'differs' => 'used_60_both', 'same' => 'kept_desktop_only' ], [], 'https://site.test/about/' ),
+        ] );
+        $done = self::last( $this->sync( 'job-1' ) )['removals'];
+        $this->assertSame( [ 2, 2, [ 'differs', 'same (desktop only)' ] ], [ $done['loads']['files'], $done['loads']['pages'], self::names( $done['loads'] ) ] );
+    }
+
+    /** The answers of the two handlers as the screen gets them: tests/js/sync-removals.test.js draws the texts from the same file. */
+    public function test_the_answers_the_screen_draws(): void {
+        $mine = CuRepoFake::create_group( 'My rules' );
+        $this->old_rule( 'loads-now', $this->safe );
+        $this->old_rule( 'on-mobile', $this->aggr );
+        $this->old_rule( 'mine-too', $this->aggr );
+        $this->old_rule( 'mine-too', $mine );
+        $this->old_rule( 'little', $this->aggr );
+        $this->old_rule( 'labelled', $this->aggr, [ 'label' => 'mine' ] );
+        $newer = $this->old_rule( 'edited-since', $this->aggr );
+        $stuck = $this->old_rule( 'stuck', $this->aggr );
+        $this->scan( 'job-1', [ $this->page_row( [ 'loads-now' => 'used_16_both', 'on-mobile' => 'used_40_mobile_only', 'mine-too' => 'used_60_both', 'little' => 'used_16_both', 'labelled' => 'used_60_both', 'edited-since' => 'used_60_both', 'stuck' => 'used_60_both', 'new' => 'removable' ] ) ] );
+        CuRepoFake::$rules[ $newer ]['label'] = 'mine since then';
+        CuRepoFake::$refuse_delete            = [ $stuck ];
+        $answers = [ 'state' => $this->live( 'job-1' )['data'], 'done' => self::last( $this->sync( 'job-1' ) ), 'undo' => $this->undo()['data'] ];
+        $answers['done']['undo_state']['created_at'] = '2026-12-30T08:00:00+00:00'; // The only value that changes from run to run.
+        $file    = __DIR__ . '/fixtures/removals/screen-answers.json';
+        $this->assertSame( json_decode( (string) file_get_contents( $file ), true ), json_decode( (string) json_encode( $answers ), true ), (string) json_encode( $answers ) );
+    }
+
     /** §5 — if no file would load again, the endings alone are no reason for a Sync; they run with the next one that has something to do. */
     public function test_an_ending_that_frees_no_file_is_not_offered_alone(): void {
         $this->old_rule( 'file', $this->aggr );
@@ -453,7 +636,7 @@ class RemovalsSyncTest extends TestCase {
 
     /** What the screen would offer now, asked from the class behind the live request (the request itself: RemovalsStateTest). */
     private function live_files( string $job ): int {
-        CuRepoFake::new_request();
+        $this->new_request();
         $pusher = new \DrSpeedAIAS\Scanner\RulePusher();
         return ( new \DrSpeedAIAS\Scanner\RemovalEnder( $pusher, $job, $this->stored( $job ), 'site.test' ) )->offer()['files'];
     }

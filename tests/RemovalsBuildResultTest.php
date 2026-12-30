@@ -81,7 +81,7 @@ class RemovalsBuildResultTest extends TestCase {
         $list  = CuRepoFake::$cache['cdunloader_all_rules'];
         $newer = $this->old_rule( 'newer-than-the-list', $this->aggr );
         unset( CuRepoFake::$rules[ $gone ] );
-        CuRepoFake::new_request();
+        $this->new_request();
         $this->assertCount( 1, CuRepoFake::get_all_rules(), 'the stored list is the old one' );
 
         $scan = $this->scan( 'job-1', [ $this->page_row( [ 'gone' => 'used_60_both', 'newer-than-the-list' => 'used_60_both' ] ) ] );
@@ -120,9 +120,10 @@ class RemovalsBuildResultTest extends TestCase {
         $this->worker = [ 'status' => 'complete', 'total' => 1, 'completed' => 1, 'pages' => $page, 'flags' => [] ];
         $run = function (): array { // Both runs start from the same empty site.
             $this->options = $this->transients = [];
+            $this->new_request();
             ( new \DrSpeedAIAS\ScanHistory() )->create_record( 'job-1', 'site.test', 1, 'running' );
             $this->options['drspeed_aias_history'][0]['created_at'] = gmdate( 'c', $this->start );
-            CuRepoFake::new_request();
+            $this->new_request();
             $answer = ( new ScannerAjax() )->do_build_result( 'job-1', 'token' );
             return [ $answer, $this->options['drspeed_aias_json_job-1'], $this->options['drspeed_aias_history'] ];
         };

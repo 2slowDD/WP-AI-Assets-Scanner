@@ -12,11 +12,12 @@ defined( 'ABSPATH' ) || exit;
  */
 class SyncRun {
     public const OPTION = 'drspeed_aias_sync_run';
+    /** The id of the run an Undo or a Push closed last. Kept apart from the run: a save already under way cannot write over it. */
+    private const CLOSED = 'drspeed_aias_sync_run_closed';
 
     private array $r;
     private bool $undo_dirty = false;
     private bool $closed     = false;
-    private bool $touched    = false;
 
     private function __construct( array $r ) { $this->r = $r; }
 
@@ -25,7 +26,7 @@ class SyncRun {
         $raw  = get_option( self::OPTION, null );
         $r    = is_array( $raw ) ? self::normalize( $raw ) : null;
         $mine = null !== $r && $r['job_id'] === $job_id;
-        if ( $mine && ! $r['complete'] ) {
+        if ( $mine && ! self::is_closed( $r ) ) {
             $run = new self( $r );
             if ( $r['rules_hash'] === $hash ) {
                 return [ 'join', $run ];
@@ -48,17 +49,45 @@ class SyncRun {
         if ( $offset > 0 ) {
             return [ $mine ? 'run_closed' : 'rules_changed', null ];
         }
-        $run = new self( self::normalize( [ 'job_id' => $job_id, 'rules_hash' => $hash, 'started_at' => gmdate( 'c' ) ] ) );
+        $run = new self( self::normalize( [ 'job_id' => $job_id, 'run_id' => bin2hex( random_bytes( 8 ) ), 'rules_hash' => $hash, 'started_at' => gmdate( 'c' ) ] ) );
+        update_option( self::CLOSED, '', false ); // Stored from the start: WordPress remembers "not there" for the whole request.
         $run->save( false ); // A new run replaces whatever record is stored; nothing to re-check yet.
         return [ 'start', $run ];
     }
 
     public static function close_open(): void {
+        wp_cache_delete( self::OPTION, 'options' ); // Undo closes twice: the second time it must see a run started since.
         $raw = get_option( self::OPTION, null );
         if ( is_array( $raw ) && empty( $raw['complete'] ) ) {
+            if ( is_string( $raw['run_id'] ?? null ) && '' !== $raw['run_id'] ) {
+                update_option( self::CLOSED, $raw['run_id'], false );
+            }
             $raw['complete'] = true;
             update_option( self::OPTION, $raw, false );
         }
+    }
+
+    /** Finished, or closed by an Undo or a Push. A run of 1.9.14 or 1.9.15 has no id: only `complete` says it. */
+    private static function is_closed( array $r ): bool {
+        if ( ! empty( $r['complete'] ) ) {
+            return true;
+        }
+        $id = $r['run_id'] ?? '';
+        if ( ! is_string( $id ) || '' === $id ) {
+            return false;
+        }
+        wp_cache_delete( self::CLOSED, 'options' );
+        return get_option( self::CLOSED, '' ) === $id;
+    }
+
+    /** This run as the database holds it now; null when it is closed or another run stands there. */
+    private function stored_open(): ?array {
+        wp_cache_delete( self::OPTION, 'options' );
+        $stored = get_option( self::OPTION, null );
+        return is_array( $stored )
+            && ( $stored['job_id'] ?? null ) === $this->r['job_id']
+            && ( $stored['run_id'] ?? '' ) === $this->r['run_id']
+            && ! self::is_closed( $stored ) ? $stored : null;
     }
 
     /** The stored run belongs to this scan: its Sync may go on, or repeat a lost last reply. */
@@ -89,15 +118,9 @@ class SyncRun {
         $this->r['rule_ids'][] = $rule_id;
         $this->r['counts'][ $safe ? 'appended_safe' : 'appended_aggressive' ]++;
         $this->undo_dirty = true;
-        $this->touched    = true;
     }
 
     // ---- Removals this run ends (spec 2026-12-29 Rev 5.1 §5) ----------------------------------
-
-    /** This request wrote rows into Code Unloader, so its stored rule list must be cleared at the end. */
-    public function touch(): void { $this->touched = true; }
-
-    public function touched(): bool { return $this->touched; }
 
     /** @return array<int,array{id:int,row:array,loads_on:string[],done:bool,copy_left:bool}> */
     public function ended(): array { return $this->r['ended']; }
@@ -139,13 +162,11 @@ class SyncRun {
     public function note_side_rule( int $rule_id ): void {
         $this->r['rule_ids'][] = $rule_id;
         $this->undo_dirty      = true;
-        $this->touched         = true;
     }
 
     public function drop_side_rule( int $rule_id ): void {
         $this->r['rule_ids'] = array_values( array_diff( $this->r['rule_ids'], [ $rule_id ] ) );
         $this->undo_dirty    = true;
-        $this->touched       = true;
     }
 
     /** @param string $why 'changed' (text 7a) or 'newer' (text 7b). */
@@ -162,10 +183,21 @@ class SyncRun {
         return [ 'left_changed' => $this->r['left_changed'], 'left_newer' => $this->r['left_newer'], 'end_failed' => $this->r['end_failed'] ];
     }
 
-    /** Save now and say whether it was written: false = an Undo or a Push elsewhere has closed this run. */
+    /**
+     * Save now and ask the database whether both records hold what this run ended and created. An
+     * Undo or a Push can close the run between save()'s look and its write, and a write can fail
+     * (update_option() also says false for an unchanged value): then false, and nothing may be deleted.
+     */
     public function persist(): bool {
         $this->save();
-        return ! $this->closed;
+        $stored = $this->closed ? null : $this->stored_open();
+        if ( null === $stored ) {
+            $this->closed = true;
+            return false;
+        }
+        return ( $stored['ended'] ?? null ) === $this->r['ended']
+            && ( $stored['rule_ids'] ?? null ) === $this->r['rule_ids']
+            && ( new LastPushSyncUndo() )->holds( $this->r );
     }
 
     public function count_present(): void { $this->r['counts']['already_present']++; }
@@ -207,13 +239,9 @@ class SyncRun {
         if ( $this->closed ) {
             return;
         }
-        if ( $recheck ) {
-            wp_cache_delete( self::OPTION, 'options' );
-            $stored = get_option( self::OPTION, null );
-            if ( ! is_array( $stored ) || ( $stored['job_id'] ?? null ) !== $this->r['job_id'] || ! empty( $stored['complete'] ) ) {
-                $this->closed = true;
-                return;
-            }
+        if ( $recheck && null === $this->stored_open() ) {
+            $this->closed = true;
+            return;
         }
         $has_changes = [] !== $this->r['rule_ids'] || [] !== $this->r['ended'];
         if ( ( $has_changes && ! $this->r['published'] ) || ( $this->undo_dirty && ( $has_changes || $this->r['published'] ) ) ) {
@@ -250,6 +278,7 @@ class SyncRun {
         return [
             'version'           => 1,
             'job_id'            => is_string( $raw['job_id'] ?? null ) ? $raw['job_id'] : '',
+            'run_id'            => is_string( $raw['run_id'] ?? null ) ? $raw['run_id'] : '',
             'rules_hash'        => is_string( $raw['rules_hash'] ?? null ) ? $raw['rules_hash'] : '',
             'mark'              => is_int( $raw['mark'] ?? null ) && $raw['mark'] > 0 ? $raw['mark'] : 0,
             'complete'          => ! empty( $raw['complete'] ),

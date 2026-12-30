@@ -72,6 +72,16 @@ class LastPushSyncUndo {
         );
     }
 
+    /** The stored record names every row this run ended and every rule it created. Asked of the database, not of the request's own copy. */
+    public function holds( array $run ): bool {
+        wp_cache_delete( self::OPTION, 'options' );
+        $stored = get_option( self::OPTION, null );
+        return is_array( $stored )
+            && ( $stored['job_id'] ?? null ) === sanitize_text_field( (string) ( $run['job_id'] ?? '' ) )
+            && ( $stored['ended'] ?? array() ) === array_column( $run['ended'] ?? array(), 'row' )
+            && ( $stored['rule_ids'] ?? null ) === $this->positive_ints( $run['rule_ids'] ?? array() );
+    }
+
     /**
      * Write one ended row back into Code Unloader. Undo's way, also used by a Sync that finds its
      * run closed right after a delete. The caller clears Code Unloader's stored lists afterwards.

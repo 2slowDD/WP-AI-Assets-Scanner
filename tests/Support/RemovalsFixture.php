@@ -39,6 +39,12 @@ trait RemovalsFixture {
     private bool $slow = false;
     /** @var array<string,array{0:int,1:callable}> Option => [ n, fn ]: fn runs right after the n-th save of it. */
     private array $after_save = [];
+    /** @var array<string,int[]> Option => which of its next saves the database refuses (1 = the next one; 0 = all). */
+    private array $refuse_save = [];
+    /** @var array{0:int,1:callable}|null [ n, fn ]: fn runs once, between the n-th option read or write of a request and what follows it. */
+    private ?array $moment = null;
+    /** What WordPress remembers of the options inside one request; null = "not there". */
+    private array $known = [];
     private FakeLockDb $db;
     /** When the owner's older rules were written, and when the scan started. */
     private int $old = 0;
@@ -66,14 +72,25 @@ trait RemovalsFixture {
         $stub( 'wp_remote_get', fn() => [] );
         $stub( 'wp_remote_retrieve_response_code', fn() => 200 );
         $stub( 'wp_remote_retrieve_body', fn() => json_encode( $this->worker ) );
+        $this->refuse_save = $this->after_save = $this->known = [];
+        $this->moment      = null;
         $stub( 'get_option', function ( $name, $default = false ) {
             if ( 'drspeed_aias_railway_url' === $name ) { return 'https://cu-scanner-railway-production.up.railway.app'; } // On the plugin's host list; wp_remote_get() is a stub.
             if ( 'drspeed_aias_api_key' === $name ) { return 'key-for-tests'; }
-            return array_key_exists( $name, $this->options ) ? $this->options[ $name ] : $default;
+            if ( ! array_key_exists( $name, $this->known ) ) { $this->known[ $name ] = $this->options[ $name ] ?? null; }
+            $value = $this->known[ $name ] ?? $default;
+            $this->tick();
+            return $value;
         } );
         $stub( 'update_option', function ( $name, $value ) {
+            $this->tick();
             if ( $this->killed ) { return false; }
-            $this->options[ $name ] = $value;
+            if ( isset( $this->refuse_save[ $name ] ) ) {
+                $no                         = array_intersect( [ 0, 1 ], $this->refuse_save[ $name ] );
+                $this->refuse_save[ $name ] = array_map( static fn( $n ) => 0 === $n ? 0 : $n - 1, array_filter( $this->refuse_save[ $name ], static fn( $n ) => 1 !== $n ) );
+                if ( [] !== $no ) { return false; }
+            }
+            $this->options[ $name ] = $this->known[ $name ] = $value;
             if ( isset( $this->after_save[ $name ] ) && 0 === --$this->after_save[ $name ][0] ) {
                 $fn = $this->after_save[ $name ][1];
                 unset( $this->after_save[ $name ] );
@@ -82,7 +99,8 @@ trait RemovalsFixture {
             return true;
         } );
         $stub( 'delete_option', function ( $name ) {
-            if ( ! $this->killed ) { unset( $this->options[ $name ] ); }
+            $this->tick();
+            if ( ! $this->killed ) { unset( $this->options[ $name ], $this->known[ $name ] ); }
             return true;
         } );
         $stub( 'get_transient', fn( $name ) => $this->transients[ $name ] ?? false );
@@ -90,6 +108,7 @@ trait RemovalsFixture {
         $stub( 'delete_transient', function ( $name ) { unset( $this->transients[ $name ] ); return true; } );
         $stub( 'wp_cache_delete', function ( $key, $group = '' ) {
             if ( '' === $group && ! $this->killed ) { unset( CuRepoFake::$cache[ $key ] ); }
+            if ( 'options' === $group && isset( $this->known[ $key ] ) ) { unset( $this->known[ $key ] ); } // "Not there" is kept elsewhere (`notoptions`) and stays.
             return true;
         } );
         $stub( 'wp_json_encode', fn( $value, $flags = 0 ) => json_encode( $value, $flags ) );
@@ -111,6 +130,20 @@ trait RemovalsFixture {
         } );
     }
 
+    private function tick(): void {
+        if ( null !== $this->moment && 0 === --$this->moment[0] ) {
+            $fn           = $this->moment[1];
+            $this->moment = null;
+            $fn();
+        }
+    }
+
+    /** What PHP forgets when a request ends. */
+    private function new_request(): void {
+        CuRepoFake::new_request();
+        $this->known = [];
+    }
+
     // ---- The scanner's answer ------------------------------------------------------------------
 
     /** One result row as the scanner's own code wrote it (tests/fixtures/removals/scanner-rows.json). */
@@ -129,10 +162,11 @@ trait RemovalsFixture {
 
     /** A finished scan, through the real do_build_result(). Returns the stored scan. */
     private function scan( string $job, array $pages, ?int $started = null, array $answer = [] ): array {
+        $this->new_request();
         ( new ScanHistory() )->create_record( $job, 'site.test', count( $pages ), 'running' );
         $this->options['drspeed_aias_history'][0]['created_at'] = gmdate( 'c', $started ?? $this->start );
         $this->worker = $answer + [ 'status' => 'complete', 'total' => count( $pages ), 'completed' => count( $pages ), 'pages' => $pages, 'flags' => [] ];
-        CuRepoFake::new_request();
+        $this->new_request();
         ( new ScannerAjax() )->do_build_result( $job, 'token' );
         return $this->stored( $job );
     }
@@ -161,7 +195,7 @@ trait RemovalsFixture {
         $_POST                         = $post + [ 'nonce' => 'n' ];
         $_SERVER['REQUEST_TIME_FLOAT'] = microtime( true ) - ( $this->slow ? 60 : 0 );
         $this->reply                   = null;
-        CuRepoFake::new_request();
+        $this->new_request();
         try {
             $handler( new ScannerAjax() );
         } catch ( RequestRefused $e ) {
@@ -201,10 +235,10 @@ trait RemovalsFixture {
 
     /** The same site in another browser tab while a request of this one is still running. */
     private function other_tab( callable $fn ): ?array {
-        [ $post, $reply, $slow, $row ] = [ $_POST, $this->reply, $this->slow, $this->db->row ];
+        [ $post, $reply, $slow, $row, $known ] = [ $_POST, $this->reply, $this->slow, $this->db->row, $this->known ];
         $this->slow = false;
         $answer     = $fn();
-        [ $_POST, $this->reply, $this->slow, $this->db->row ] = [ $post, $reply, $slow, $row ];
+        [ $_POST, $this->reply, $this->slow, $this->db->row, $this->known ] = [ $post, $reply, $slow, $row, $known ];
         return $answer;
     }
 

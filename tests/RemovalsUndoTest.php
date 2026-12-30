@@ -41,13 +41,13 @@ class RemovalsUndoTest extends TestCase {
             $run->finish_ending( $id, true );
         }
         $run->complete();
-        CuRepoFake::new_request();
+        $this->new_request();
         CuRepoFake::warm(); // Page views and Code Unloader's own screen fill every copy.
-        CuRepoFake::new_request();
+        $this->new_request();
     }
 
     private function in_force(): array {
-        CuRepoFake::new_request();
+        $this->new_request();
         return self::table( CuRepoFake::get_all_rules() );
     }
 
