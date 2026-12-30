@@ -583,7 +583,47 @@ class RemovalsSyncTest extends TestCase {
         $this->assertSame( 5, $this->live_files( 'job-1' ), 'the screen counts the same files before the Sync' );
         $done = self::last( $this->sync( 'job-1' ) )['removals'];
         $this->assertSame( [ 5, 4, [ 'one-file', 'half (mobile only)', 'with-condition', 'in-a-group-off', 'elsewhere' ] ], [ $done['loads']['files'], $done['loads']['pages'], self::names( $done['loads'] ) ] );
-        $this->assertSame( [ 'exact', 'wildcard', 'older', 'half' ], self::names( $done['still_off'] ) );
+        $this->assertSame( [ 4, [ '/shop: exact, wildcard, older, half (desktop only)' ] ], [ $done['still_off']['files'], self::lines( $done['still_off'] ) ] );
+    }
+
+    /** Text 5b — page by page; the device is named when the other rule unloads the file on that one alone. */
+    public function test_what_another_rule_still_unloads_is_told_page_by_page(): void {
+        $mine  = CuRepoFake::create_group( 'My rules' );
+        $about = 'https://site.test/about';
+        foreach ( [ [ 'both', [] ], [ 'both', [ 'url_pattern' => $about ] ], [ 'one', [] ], [ 'one', [ 'url_pattern' => $about ] ], [ 'mobile-ends', [] ] ] as [ $handle, $over ] ) {
+            $this->old_rule( $handle, $this->aggr, $over );
+        }
+        $this->old_rule( 'both', $mine );
+        $this->old_rule( 'both', $mine, [ 'url_pattern' => $about ] );
+        $this->old_rule( 'one', $mine, [ 'device_type' => 'mobile' ] );
+        $this->old_rule( 'mobile-ends', $mine );
+        $this->scan( 'job-1', [
+            $this->page_row( [ 'both' => 'used_60_both', 'one' => 'used_60_both', 'mobile-ends' => 'used_40_mobile_only' ] ),
+            $this->page_row( [ 'both' => 'used_60_both', 'one' => 'used_60_both' ], [], $about . '/' ),
+        ] );
+        $done = self::last( $this->sync( 'job-1' ) )['removals'];
+        $this->assertSame( [ '/shop: both, one (mobile only), mobile-ends', '/about: both' ], self::lines( $done['still_off'] ), 'a rule for both devices is never told as one for a single device' );
+        $this->assertSame( [ 1, 2, [ 'one' ] ], [ $done['loads']['files'], $done['loads']['pages'], self::names( $done['loads'] ) ] );
+        $this->assertSame( [ 3, 0 ], [ $done['still_off']['files'], $done['still_off']['more_pages'] ] );
+    }
+
+    /** A stylesheet and a script can have one name. Then every list of the notice says which one it means, also when the two stand in different lists. */
+    public function test_a_script_and_a_stylesheet_of_one_name_are_told_apart(): void {
+        $mine = CuRepoFake::create_group( 'My rules' );
+        foreach ( [ 'swiper', 'stuck' ] as $handle ) {
+            $this->old_rule( $handle, $this->aggr );
+            $js[ $handle ] = $this->old_rule( $handle, $this->aggr, [ 'asset_type' => 'js' ] );
+        }
+        $this->old_rule( 'alone', $this->aggr );
+        $this->old_rule( 'swiper', $mine, [ 'asset_type' => 'js', 'device_type' => 'desktop' ] );
+        CuRepoFake::$refuse_delete = [ $js['stuck'] ];
+        $assets = [ self::row( 'used_60_both', 'alone' ) ];
+        foreach ( [ 'swiper', 'stuck' ] as $handle ) { array_push( $assets, self::row( 'used_60_both', $handle ), self::row( 'script_used_60', $handle ) ); }
+        $this->scan( 'job-1', [ $this->page_row( [], [ 'assets' => $assets ] ) ] );
+        $done = self::last( $this->sync( 'job-1' ) )['removals'];
+        $this->assertEqualsCanonicalizing( [ 'alone', 'swiper (css)', 'swiper (js, mobile only)', 'stuck (css)' ], self::names( $done['loads'] ) );
+        $this->assertSame( [ '/shop: swiper (js, desktop only)' ], self::lines( $done['still_off'] ) );
+        $this->assertSame( [ 'stuck (js)' ], self::names( $done['failed'] ) );
     }
 
     /** T5 — "(desktop only)" stands behind a name only when it is true on every page. */
@@ -630,7 +670,7 @@ class RemovalsSyncTest extends TestCase {
         $this->assertSame( 'No internal rules to sync', $this->sync_step( 'job-1' )['data']['message'] );
         $this->scan( 'job-2', [ $this->page_row( [ 'file' => 'used_60_both', 'new' => 'removable' ] ) ], $this->start + 60 );
         $done = self::last( $this->sync( 'job-2' ) )['removals'];
-        $this->assertSame( [ 0, [ 'file' ] ], [ $done['loads']['files'], self::names( $done['still_off'] ) ] );
+        $this->assertSame( [ 0, [ '/shop: file' ] ], [ $done['loads']['files'], self::lines( $done['still_off'] ) ] );
         $this->assertCount( 1, CuRepoFake::rows( [ 'asset_handle' => 'file' ] ) );
     }
 

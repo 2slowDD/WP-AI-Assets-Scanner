@@ -24,10 +24,6 @@ class RemovalsStateTest extends TestCase {
     public function tearDown(): void { $_POST = []; WP_Mock::tearDown(); parent::tearDown(); }
 
     /** @return string[] "path: name, name" per page. */
-    private static function lines( array $group ): array {
-        return array_map( static fn( $p ) => $p['path'] . ': ' . implode( ', ', self::names( $p ) ) . ( $p['more'] ? " +{$p['more']}" : '' ), $group['pages'] );
-    }
-
     /** Registered for signed-in users only: WP_Mock fails on a missing hook, and nothing hooks the public one. */
     public function test_the_action_is_registered(): void {
         $ajax = new ScannerAjax();
@@ -91,6 +87,19 @@ class RemovalsStateTest extends TestCase {
         $this->assertSame( [ 0, 0, [ '/shop: labelled, in-older-group' ] ], [ $state['endings']['files'], $state['kept']['files'], self::lines( $state['changed'] ) ] );
         CuRepoFake::update_group( $older, [ 'enabled' => 0 ] );
         $this->assertSame( [ '/shop: labelled' ], self::lines( $this->live( 'job-1' )['data']['changed'] ) );
+    }
+
+    /** Texts 13, 13b — a stylesheet and a script of one name are told apart, across both lists; a file whose rows cover both devices is not said to be one device's. */
+    public function test_names_that_would_be_mistaken(): void {
+        $this->old_rule( 'swiper', $this->aggr );
+        $this->old_rule( 'swiper', $this->aggr, [ 'asset_type' => 'js', 'label' => 'mine' ] );
+        $this->old_rule( 'half', $this->aggr );
+        $this->old_rule( 'half', $this->aggr, [ 'device_type' => 'desktop' ] );
+        $this->old_rule( 'phone', $this->aggr, [ 'device_type' => 'mobile', 'label' => 'mine' ] );
+        $this->scan( 'job-1', [ $this->page_row( [ 'half' => 'used_40_mobile_only' ], [ 'assets' => [
+            self::row( 'kept_after_check', 'swiper' ), self::row( 'script_used_60', 'swiper' ), self::row( 'used_40_mobile_only', 'half' ), self::row( 'used_60_both', 'phone' ) ] ] ) ] );
+        $state = $this->live( 'job-1' )['data'];
+        $this->assertSame( [ [ '/shop: swiper (css), half (desktop only)' ], [ '/shop: swiper (js), phone (mobile only)' ] ], [ self::lines( $state['kept'] ), self::lines( $state['changed'] ) ] );
     }
 
     /** T3b — at most five pages and ten names, the rest is counted. */

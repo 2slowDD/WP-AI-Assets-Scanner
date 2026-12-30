@@ -5,18 +5,20 @@
    "pages": 1
   },
   "kept": {
-   "files": 2,
    "rules": 2,
+   "files": 2,
    "pages": [
     {
      "path": "/shop",
      "names": [
       {
        "name": "on-mobile",
+       "type": "",
        "only": "desktop"
       },
       {
        "name": "little",
+       "type": "",
        "only": ""
       }
      ],
@@ -26,18 +28,20 @@
    "more_pages": 0
   },
   "changed": {
-   "files": 2,
    "rules": 2,
+   "files": 2,
    "pages": [
     {
      "path": "/shop",
      "names": [
       {
        "name": "mine-too",
+       "type": "",
        "only": ""
       },
       {
        "name": "labelled",
+       "type": "",
        "only": ""
       }
      ],
@@ -77,10 +81,12 @@
     "names": [
      {
       "name": "loads-now",
+      "type": "",
       "only": ""
      },
      {
       "name": "on-mobile",
+      "type": "",
       "only": "mobile"
      }
     ],
@@ -88,14 +94,20 @@
    },
    "still_off": {
     "files": 1,
-    "pages": 1,
-    "names": [
+    "pages": [
      {
-      "name": "mine-too",
-      "only": ""
+      "path": "/shop",
+      "names": [
+       {
+        "name": "mine-too",
+        "type": "",
+        "only": ""
+       }
+      ],
+      "more": 0
      }
     ],
-    "more": 0
+    "more_pages": 0
    },
    "groups": [
     "AA Scanner — Safe",
@@ -109,6 +121,7 @@
     "names": [
      {
       "name": "stuck",
+      "type": "",
       "only": ""
      }
     ],

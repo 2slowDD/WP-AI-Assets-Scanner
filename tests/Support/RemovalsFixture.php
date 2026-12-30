@@ -254,5 +254,15 @@ trait RemovalsFixture {
     private function run_record(): ?array { return $this->options[ SyncRun::OPTION ] ?? null; }
 
     /** @return string[] Handles named by one group of a reply. */
-    private static function names( array $group ): array { return array_map( static fn( $n ) => $n['name'] . ( '' === $n['only'] ? '' : ' (' . $n['only'] . ' only)' ), $group['names'] ); }
+    private static function names( array $group ): array {
+        return array_map( static function ( $n ) {
+            $about = array_filter( [ $n['type'], '' === $n['only'] ? '' : $n['only'] . ' only' ] );
+            return $n['name'] . ( [] === $about ? '' : ' (' . implode( ', ', $about ) . ')' );
+        }, $group['names'] );
+    }
+
+    /** @return string[] 'path: name, name' of every page shown. */
+    private static function lines( array $group ): array {
+        return array_map( static fn( $p ) => $p['path'] . ': ' . implode( ', ', self::names( $p ) ) . ( $p['more'] ? " +{$p['more']}" : '' ), $group['pages'] );
+    }
 }

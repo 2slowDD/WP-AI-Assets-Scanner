@@ -3709,12 +3709,22 @@
 
     function cuCount( n, one, many ) { return cuNum( n ) + ' ' + ( Number( n ) === 1 ? one : many ); }
     function cuFilesOnPages( g ) { return cuCount( g.files, 'file', 'files' ) + ' on ' + cuCount( g.pages, 'page', 'pages' ); }
-    // At most ten names come from the server, `more` counts the rest.
+    // At most ten names come from the server, `more` counts the rest. The server sends a type only for a
+    // name that stands both for a stylesheet and for a script.
     function cuNameList( g ) {
         const names = ( Array.isArray( g.names ) ? g.names : [] ).map( function ( n ) {
-            return String( n.name ) + ( n.only === 'desktop' || n.only === 'mobile' ? ' (' + n.only + ' only)' : '' );
+            const about = [];
+            if ( n.type === 'css' || n.type === 'js' ) { about.push( n.type === 'js' ? 'script' : 'stylesheet' ); }
+            if ( n.only === 'desktop' || n.only === 'mobile' ) { about.push( n.only + ' only' ); }
+            return String( n.name ) + ( about.length ? ' (' + about.join( ', ' ) + ')' : '' );
         } );
         return names.join( ', ' ) + ( Number( g.more ) > 0 ? ' and ' + cuNum( g.more ) + ' more' : '' );
+    }
+    // A list told page by page: at most five pages come from the server, `more_pages` counts the rest.
+    function cuPageNames( page ) { return ': ' + cuNameList( page ) + '.'; }
+    function cuMorePages( g ) {
+        const n = Number( g.more_pages ) || 0;
+        return n > 0 ? 'and ' + cuNum( n ) + ' more ' + ( n === 1 ? 'page' : 'pages' ) : '';
     }
 
     /** The endings to offer, or null. */
@@ -3809,11 +3819,10 @@
         ( Array.isArray( group.pages ) ? group.pages : [] ).forEach( function ( page ) {
             const item = line( 'li', '' );
             item.appendChild( line( 'strong', String( page.path ) ) );   // tells the page from the file names behind it
-            item.appendChild( document.createTextNode( ': ' + cuNameList( page ) + '.' ) );
+            item.appendChild( document.createTextNode( cuPageNames( page ) ) );
             list.appendChild( item );
         } );
-        const morePages = Number( group.more_pages ) || 0;
-        if ( morePages > 0 ) { list.appendChild( line( 'li', 'and ' + cuNum( morePages ) + ' more ' + ( morePages === 1 ? 'page' : 'pages' ) ) ); }
+        if ( cuMorePages( group ) ) { list.appendChild( line( 'li', cuMorePages( group ) ) ); }
         host.appendChild( list );
     }
     function cuPagesOf( group ) { return ( Array.isArray( group.pages ) ? group.pages.length : 0 ) + ( Number( group.more_pages ) || 0 ); }
@@ -5341,7 +5350,7 @@
             + ( message ? '<br>' + esc( message ) : '' ) + '</p></div>';
     }
     // What the run did about older removals (texts 5 to 8), as the paragraphs that follow today's line.
-    // The first one belongs to that line itself.
+    // The first one belongs to that line itself. A paragraph of several lines is an array.
     function cuEndingsDone( g ) {
         const has   = function ( x ) { return !! x && Number( x.files ) > 0; };
         const parts = [];
@@ -5349,7 +5358,9 @@
             ? cuFilesOnPages( g.loads ) + ( Number( g.loads.files ) === 1 ? ' loads' : ' load' ) + ' again that an earlier scan had unloaded: ' + cuNameList( g.loads ) + '.'
             : '' );
         if ( has( g.still_off ) ) {
-            parts.push( 'Another active rule in Code Unloader still unloads: ' + cuNameList( g.still_off ) + '. Check that rule if the page needs the file.' );
+            parts.push( [ 'Another active rule in Code Unloader still unloads ' + ( Number( g.still_off.files ) === 1 ? 'a file' : 'files' )
+                + ' on ' + ( cuPagesOf( g.still_off ) === 1 ? 'this page' : 'these pages' ) + '. Check that rule if the page needs the file.' ]
+                .concat( ( Array.isArray( g.still_off.pages ) ? g.still_off.pages : [] ).map( function ( p ) { return String( p.path ) + cuPageNames( p ); } ), cuMorePages( g.still_off ) || [] ) );
         }
         ( Array.isArray( g.groups ) ? g.groups : [] ).forEach( function ( name ) {
             parts.push( 'If you switch the group "' + name + '" off and on again, Code Unloader brings these removals back. If that happens, delete these rules there.' );
@@ -5389,7 +5400,7 @@
         const parts  = d.removals ? cuEndingsDone( d.removals ) : [ '' ];
         return '<div class="notice ' + ( failed > 0 || cuEndingFailed( d ) ? 'notice-error' : 'notice-success' ) + '"><p>'
             + cuSyncDoneLine( d, failed ) + ( parts[0] ? ' ' + esc( parts[0] ) : '' )
-            + parts.slice( 1 ).map( function ( p ) { return '</p><p>' + esc( p ); } ).join( '' ) + '</p></div>';
+            + parts.slice( 1 ).map( function ( p ) { return '</p><p>' + [].concat( p ).map( esc ).join( '<br>' ); } ).join( '' ) + '</p></div>';
     }
     async function cuRunSync( btn ) {
         const release = lockSyncPush( btn, 'Syncing with Code Unloader… This can take a while for large rule sets.' );

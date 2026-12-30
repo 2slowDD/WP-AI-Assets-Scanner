@@ -7,12 +7,12 @@ const { createHarness } = require('./r3-stage-c-harness');
 
 const flush = async () => { for (let i = 0; i < 6; i++) { await new Promise((r) => setImmediate(r)); } };
 const IDS = ['cu-removals-kept', 'cu-removals-changed', 'cu-btn-undo-last-push-sync', 'step-4'];
-const file = (name, only) => ({ name, only: only || '' });
+const file = (name, only, type) => ({ name, only: only || '', type: type || '' });
 const none = { files: 0, rules: 0, pages: [], more_pages: 0 };
 const state = (files, pages, over) => Object.assign({ endings: { files, pages }, kept: none, changed: none }, over);
 const NOTHING = state(0, 0);
 const removals = (over) => Object.assign({ only: false, loads: { files: 0, pages: 0, names: [], more: 0 },
-  still_off: { files: 0, names: [], more: 0 }, groups: [], left_changed: 0, left_newer: 0,
+  still_off: { files: 0, pages: [], more_pages: 0 }, groups: [], left_changed: 0, left_newer: 0,
   failed: { files: 0, names: [], more: 0 } }, over);
 const batch = (total, next, endings, run, rem) => ({ success: true, data: { total, next_offset: next, done: next >= total, endings,
   run: Object.assign({ appended_safe: 0, appended_aggressive: 0, already_present: 0, failed: 0, first_error: '' }, run),
@@ -159,8 +159,8 @@ test('texts 5, 5a: after a Sync, plural, singular, one device only, more than te
 test('texts 5b, 6, 7a, 7b, 8: what else a Sync reports', async () => {
   const say = async (over) => { const s = await screen({}, { state: [state(1, 1), NOTHING], sync: [batch(4, 4, 3, { appended_safe: 1 }, removals(over))] }); await s.sync(); return s; };
   const G = (n) => `If you switch the group &quot;${n}&quot; off and on again, Code Unloader brings these removals back. If that happens, delete these rules there.`;
-  let s = await say({ still_off: { files: 2, names: [file('a'), file('b')], more: 0 }, groups: ['AA Scanner — Aggressive', 'AA Scanner — Safe v2'], left_changed: 2, left_newer: 3 });
-  assert.strictEqual(s.notice().replace(/&#34;/g, '&quot;'), DONE('success', LINE, 'Another active rule in Code Unloader still unloads: a, b. Check that rule if the page needs the file.', G('AA Scanner — Aggressive'), G('AA Scanner — Safe v2'),
+  let s = await say({ still_off: { files: 2, pages: [page('/shop', ['a', 'b'])], more_pages: 0 }, groups: ['AA Scanner — Aggressive', 'AA Scanner — Safe v2'], left_changed: 2, left_newer: 3 });
+  assert.strictEqual(s.notice().replace(/&#34;/g, '&quot;'), DONE('success', LINE, 'Another active rule in Code Unloader still unloads files on this page. Check that rule if the page needs the file.<br>/shop: a, b.', G('AA Scanner — Aggressive'), G('AA Scanner — Safe v2'),
     '2 older removals were left as they are, because they have been changed, replaced or deleted since this scan.', '3 older removals were left as they are, because a newer scan has another answer for these files.'));
   s = await say({ left_changed: 1, left_newer: 1 });
   assert.strictEqual(s.notice(), DONE('success', LINE, '1 older removal was left as it is, because it has been changed, replaced or deleted since this scan.', '1 older removal was left as it is, because a newer scan has another answer for this file.'));
@@ -168,6 +168,18 @@ test('texts 5b, 6, 7a, 7b, 8: what else a Sync reports', async () => {
   assert.deepStrictEqual([s.notice(), s.h.els['cu-btn-sync'].disabled], [DONE('error', LINE, '2 files could not be switched back on: a, b. Please try Sync again.'), false]);
   s = await say({ failed: { files: 1, names: [file('a')], more: 0 } });
   assert.strictEqual(s.notice(), DONE('error', LINE, '1 file could not be switched back on: a. Please try Sync again.'));
+});
+
+test('text 5b names the page, and the type and the device where a name alone would mislead', async () => {
+  const say = async (off, loads) => { const s = await screen({}, { state: [state(1, 1), NOTHING], sync: [batch(4, 4, 3, { appended_safe: 1 }, removals(Object.assign({ still_off: off }, loads ? { loads } : {})))] }); await s.sync(); return s.notice(); };
+  const on = (path, names, more) => ({ path, names, more: more || 0 });
+  const CHECK = 'Check that rule if the page needs the file.';
+  assert.strictEqual(await say({ files: 1, pages: [on('/shop', [file('swiper', 'desktop', 'js')])], more_pages: 0 }, { files: 1, pages: 1, names: [file('swiper', '', 'css')], more: 0 }),
+    DONE('success', `${LINE} 1 file on 1 page loads again that an earlier scan had unloaded: swiper (stylesheet).`, `Another active rule in Code Unloader still unloads a file on this page. ${CHECK}<br>/shop: swiper (script, desktop only).`));
+  assert.strictEqual(await say({ files: 1, pages: [on('/shop', [file('a')]), on('/cart', [file('a', 'mobile')])], more_pages: 0 }),
+    DONE('success', LINE, `Another active rule in Code Unloader still unloads a file on these pages. ${CHECK}<br>/shop: a.<br>/cart: a (mobile only).`));
+  assert.strictEqual(await say({ files: 12, pages: [1, 2, 3, 4, 5].map((n) => on('/' + n, [file('a')], 11)), more_pages: 2 }),
+    DONE('success', LINE, `Another active rule in Code Unloader still unloads files on these pages. ${CHECK}<br>${[1, 2, 3, 4, 5].map((n) => `/${n}: a and 11 more.<br>`).join('')}and 2 more pages`));
 });
 
 test('the busy and the stopped line count changes only while the run has endings', async () => {
@@ -193,7 +205,7 @@ test('additions that failed are counted without the endings', async () => {
 test('T17: HTML in a file name, a path or a group name is text everywhere', async () => {
   const X = '<img src=x onerror=alert(1)>';
   let s = await screen({}, { state: [state(1, 1, { kept: { files: 1, rules: 1, pages: [page('/' + X, [X])], more_pages: 0 }, changed: { files: 1, rules: 1, pages: [page('/' + X, [X])], more_pages: 0 } }), NOTHING],
-    sync: [batch(4, 4, 3, {}, removals({ loads: { files: 1, pages: 1, names: [file(X)], more: 0 }, still_off: { files: 1, names: [file(X)], more: 0 }, groups: [X], failed: { files: 1, names: [file(X)], more: 0 } }))] });
+    sync: [batch(4, 4, 3, {}, removals({ loads: { files: 1, pages: 1, names: [file(X)], more: 0 }, still_off: { files: 1, pages: [page('/' + X, [X])], more_pages: 0 }, groups: [X], failed: { files: 1, names: [file(X)], more: 0 } }))] });
   for (const id of ['cu-removals-kept', 'cu-removals-changed']) {
     assert.strictEqual(s.list(id)[1], `/${X}: ${X}.`);
     assert.strictEqual(s.h.els[id].children[1].children[0].children[0].textContent, `/${X}`, 'the path stands out');
@@ -201,7 +213,7 @@ test('T17: HTML in a file name, a path or a group name is text everywhere', asyn
   }
   await s.sync();
   assert.ok(!/<img/.test(s.notice()), s.notice());
-  assert.strictEqual((s.notice().match(/&lt;img/g) || []).length, 4);
+  assert.strictEqual((s.notice().match(/&lt;img/g) || []).length, 5);
 });
 
 test('an answer that a Sync, an Undo or a newer question has overtaken is dropped', async () => {
@@ -397,7 +409,7 @@ test('the real answers of the two handlers (written by RemovalsSyncTest) make th
   const G = (n) => `If you switch the group &quot;${n}&quot; off and on again, Code Unloader brings these removals back. If that happens, delete these rules there.`;
   assert.strictEqual(s.notice().replace(/&#34;/g, '&quot;'), DONE('error',
     'Synced to Code Unloader — appended 0 safe + 1 aggressive rules (0 already present). 2 files on 1 page load again that an earlier scan had unloaded: loads-now, on-mobile (mobile only).',
-    'Another active rule in Code Unloader still unloads: mine-too. Check that rule if the page needs the file.', G('AA Scanner — Safe'), G('AA Scanner — Aggressive'),
+    'Another active rule in Code Unloader still unloads a file on this page. Check that rule if the page needs the file.<br>/shop: mine-too.', G('AA Scanner — Safe'), G('AA Scanner — Aggressive'),
     '1 older removal was left as it is, because it has been changed, replaced or deleted since this scan.', '1 file could not be switched back on: stuck. Please try Sync again.'));
   await s.undo();
   assert.strictEqual(s.notice(), DONE('success', 'Undo complete: removed 2 rules, skipped 0 already-missing rules, disabled 0 newly created groups. Put back 3 removals.'));

@@ -160,23 +160,25 @@ final class RemovalEnder {
         }
         [ $loads, $off ] = $this->split( $hits, [] );
         $left            = $run->removal_totals();
+        $twice           = self::of_both_types( array_merge( $hits, $left['end_failed'] ) );
         return [
             'only'         => $only,
-            'loads'        => self::files( $loads, true ),
-            'still_off'    => self::files( $off, false ),
+            'loads'        => self::files( $loads, $twice ),
+            'still_off'    => self::by_page( $off, $twice ),
             'groups'       => array_values( array_filter( $groups, static fn( $name ) => '' !== $name ) ),
             'left_changed' => $left['left_changed'],
             'left_newer'   => $left['left_newer'],
-            'failed'       => self::files( $left['end_failed'], false ),
+            'failed'       => self::files( $left['end_failed'], $twice ),
         ];
     }
 
     /** What the screen shows now: only what still holds. Writes nothing. */
     public function live(): array {
+        $twice = self::of_both_types( $this->named );
         return [
             'endings' => $this->offer(),
-            'kept'    => $this->still_named( 'no_measurement' ),
-            'changed' => $this->still_named( 'owner_changed' ),
+            'kept'    => $this->still_named( 'no_measurement', $twice ),
+            'changed' => $this->still_named( 'owner_changed', $twice ),
         ];
     }
 
@@ -194,7 +196,7 @@ final class RemovalEnder {
                 $ends[ $entry['row_id'] ] = $ends_on;
             }
         }
-        $files = self::files( $this->split( $hits, $ends )[0], true );
+        $files = self::files( $this->split( $hits, $ends )[0], [] );
         return [ 'files' => $files['files'], 'pages' => $files['pages'] ];
     }
 
@@ -338,7 +340,8 @@ final class RemovalEnder {
     }
 
     /**
-     * Which files load again, and which another active rule still unloads on that page.
+     * Which files load again, and which another active rule still unloads on that page. The second list
+     * carries the devices of that other rule, also one on which this Sync ended nothing.
      *
      * @param array<int,array>    $hits
      * @param array<int,string[]> $ends Row id => devices on which this Sync ends it: no "other rule" there.
@@ -366,13 +369,12 @@ final class RemovalEnder {
                     $blocked = array_merge( $blocked, $acts_on );
                 }
             }
-            $free  = array_values( array_diff( $hit['devices'], $blocked ) );
-            $stays = array_values( array_intersect( $hit['devices'], $blocked ) );
+            $free = array_values( array_diff( $hit['devices'], $blocked ) );
             if ( [] !== $free ) {
                 $loads[] = [ 'devices' => $free ] + $hit;
             }
-            if ( [] !== $stays ) {
-                $off[] = [ 'devices' => $stays ] + $hit;
+            if ( [] !== array_intersect( $hit['devices'], $blocked ) ) {
+                $off[] = [ 'devices' => $blocked ] + $hit;
             }
         }
         return [ $loads, $off ];
@@ -386,25 +388,44 @@ final class RemovalEnder {
         return is_callable( [ $matcher, 'match' ] ) && $matcher::match( $rule, $page );
     }
 
+    /** @return array<string,array> Keyed by name: those that stand both for a stylesheet and for a script among these files. */
+    private static function of_both_types( array $files ): array {
+        $types = [];
+        foreach ( $files as $file ) {
+            $types[ $file['handle'] ][ $file['type'] ] = true;
+        }
+        return array_filter( $types, static fn( $of ) => count( $of ) > 1 );
+    }
+
+    /**
+     * How the screen names a file: with its type only where the name alone would mean two files.
+     *
+     * @param array<string,array> $twice
+     * @return array{name:string,type:string,only:string}
+     */
+    private static function name( array $file, array $twice, string $only ): array {
+        return [ 'name' => $file['handle'], 'type' => isset( $twice[ $file['handle'] ] ) ? $file['type'] : '', 'only' => $only ];
+    }
+
     /**
      * A file is counted once, however many pages and devices it has. `only` names the device when it
      * is the same single one on every page.
      *
-     * @return array{files:int,pages:int,names:array<int,array{name:string,only:string}>,more:int}
+     * @return array{files:int,pages:int,names:array<int,array{name:string,type:string,only:string}>,more:int}
      */
-    private static function files( array $hits, bool $with_device ): array {
+    private static function files( array $hits, array $twice ): array {
         $files = [];
         $pages = [];
         foreach ( $hits as $hit ) {
-            $key                                                = $hit['type'] . "\n" . $hit['handle'];
-            $files[ $key ]['name']                              = $hit['handle'];
-            $files[ $key ]['on'][ $hit['url_pattern'] ]         = array_unique( array_merge( $files[ $key ]['on'][ $hit['url_pattern'] ] ?? [], $hit['devices'] ?? [] ) );
-            $pages[ $hit['url_pattern'] ]                       = true;
+            $key                                        = $hit['type'] . "\n" . $hit['handle'];
+            $files[ $key ]                              = ( $files[ $key ] ?? [] ) + $hit;
+            $files[ $key ]['on'][ $hit['url_pattern'] ] = array_unique( array_merge( $files[ $key ]['on'][ $hit['url_pattern'] ] ?? [], $hit['devices'] ?? [] ) );
+            $pages[ $hit['url_pattern'] ]               = true;
         }
         $names = [];
         foreach ( array_slice( $files, 0, self::NAMES_MAX ) as $file ) {
             $single  = array_unique( array_map( static fn( $on ) => 1 === count( $on ) ? reset( $on ) : '', $file['on'] ) );
-            $names[] = [ 'name' => $file['name'], 'only' => $with_device && 1 === count( $single ) ? (string) reset( $single ) : '' ];
+            $names[] = self::name( $file, $twice, 1 === count( $single ) ? (string) reset( $single ) : '' );
         }
         return [ 'files' => count( $files ), 'pages' => count( $pages ), 'names' => $names, 'more' => max( 0, count( $files ) - self::NAMES_MAX ) ];
     }
@@ -414,10 +435,8 @@ final class RemovalEnder {
      *
      * @return array{files:int,rules:int,pages:array<int,array>,more_pages:int}
      */
-    private function still_named( string $reason ): array {
-        $files  = [];
-        $rules  = 0;
-        $pages  = [];
+    private function still_named( string $reason, array $twice ): array {
+        $hits   = [];
         $ending = array_column( array_filter( $this->endings ), null, 'row_id' );
         foreach ( $this->named as $entry ) {
             if ( $reason !== $entry['reason'] ) {
@@ -435,23 +454,30 @@ final class RemovalEnder {
                 ? $this->is_ours( $row )
                 : 0 === $entry['group_id'] || ! empty( $this->groups()['on'][ $entry['group_id'] ] );
             if ( $holds ) {
-                $rules++;
-                // A Sync ends this rule on the other device: what it leaves alone is the one named here.
-                $only = 'no_measurement' === $reason && isset( $ending[ $entry['row_id'] ] ) && 1 === count( $entry['devices'] ) ? $entry['devices'][0] : '';
-                $file = $entry['type'] . "\n" . $entry['handle'];
-                $files[ $file ]                          = true;
-                $pages[ $entry['url_pattern'] ][ $file ] = [ 'name' => $entry['handle'], 'only' => $only ];
+                // What the rule unloads the file on: a Sync that ends it on one device leaves it alone on the other.
+                $one    = 'no_measurement' === $reason && isset( $ending[ $entry['row_id'] ] );
+                $hits[] = [ 'devices' => $one ? $entry['devices'] : RemovalReview::DEVICES[ $entry['device'] ] ] + $entry;
             }
         }
-        $shown = [];
-        foreach ( array_slice( $pages, 0, self::PAGES_MAX, true ) as $page => $names ) {
-            $path    = wp_parse_url( $page, PHP_URL_PATH );
-            $shown[] = [
-                'path'  => is_string( $path ) && '' !== $path ? $path : '/',
-                'names' => array_values( array_slice( $names, 0, self::NAMES_MAX ) ),
-                'more'  => max( 0, count( $names ) - self::NAMES_MAX ),
-            ];
+        return [ 'rules' => count( $hits ) ] + self::by_page( $hits, $twice );
+    }
+
+    /**
+     * The same files page by page, at most five pages. `only` names the device when it is the only one there.
+     *
+     * @return array{files:int,pages:array<int,array{path:string,names:array<int,array>,more:int}>,more_pages:int}
+     */
+    private static function by_page( array $hits, array $twice ): array {
+        $pages = [];
+        foreach ( $hits as $hit ) {
+            $pages[ $hit['url_pattern'] ][] = $hit;
         }
-        return [ 'files' => count( $files ), 'rules' => $rules, 'pages' => $shown, 'more_pages' => max( 0, count( $pages ) - self::PAGES_MAX ) ];
+        $shown = [];
+        foreach ( array_slice( $pages, 0, self::PAGES_MAX, true ) as $page => $on_it ) {
+            $path    = wp_parse_url( $page, PHP_URL_PATH );
+            $files   = self::files( $on_it, $twice );
+            $shown[] = [ 'path' => is_string( $path ) && '' !== $path ? $path : '/', 'names' => $files['names'], 'more' => $files['more'] ];
+        }
+        return [ 'files' => self::files( $hits, $twice )['files'], 'pages' => $shown, 'more_pages' => max( 0, count( $pages ) - self::PAGES_MAX ) ];
     }
 }
