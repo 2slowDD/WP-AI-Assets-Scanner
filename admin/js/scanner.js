@@ -3777,8 +3777,9 @@
             // "rules can only be downloaded" notice is redundant; suppress it.
             return o.noRules ? '' : info( '<strong>External URLs scanned.</strong> Rules can only be downloaded — direct push/sync to Code Unloader is not available when all scanned URLs are from external sites.' );
         }
+        // Also in place of "Nothing new to sync — all N rules already in Code Unloader", which would contradict the offer.
+        if ( endings && ( o.noRules || o.noInternalRules || o.nothingNew ) ) { return info( esc( cuLoadAgainCopy( endings ) ) ); }
         if ( o.noRules || o.noInternalRules ) {
-            if ( endings ) { return info( esc( cuLoadAgainCopy( endings ) ) ); }
             return info( o.noInternalRules
                 ? 'This scan produced no rules for this site — Push and Sync are unavailable.'
                 : 'This scan produced no rules — nothing to push or sync.' );
@@ -3787,8 +3788,7 @@
             return info( 'These rules are from a re-scan. Use <strong>Sync</strong> to add them to your existing pushed rules — Push is disabled so it can’t replace them.'
                 + ( endings ? esc( ' Sync also lets ' + cuCount( endings.files, 'file', 'files' ) + ' load again.' ) : '' ) );
         }
-        // In place of "Nothing new to sync — all N rules already in Code Unloader", which would contradict the offer.
-        return o.nothingNew && endings ? info( esc( cuLoadAgainCopy( endings ) ) ) : '';
+        return '';
     }
 
     /** One of the two lists of files that older rules still unload (texts 13 and 13b); hidden when it is empty. */
@@ -3807,7 +3807,10 @@
         host.appendChild( line( 'p', copy( group ) ) );
         const list = document.createElement( 'ul' );
         ( Array.isArray( group.pages ) ? group.pages : [] ).forEach( function ( page ) {
-            list.appendChild( line( 'li', String( page.path ) + ': ' + cuNameList( page ) + '.' ) );
+            const item = line( 'li', '' );
+            item.appendChild( line( 'strong', String( page.path ) ) );   // tells the page from the file names behind it
+            item.appendChild( document.createTextNode( ': ' + cuNameList( page ) + '.' ) );
+            list.appendChild( item );
         } );
         const morePages = Number( group.more_pages ) || 0;
         if ( morePages > 0 ) { list.appendChild( line( 'li', 'and ' + cuNum( morePages ) + ' more ' + ( morePages === 1 ? 'page' : 'pages' ) ) ); }
@@ -3829,31 +3832,37 @@
             + ' alone. Please check ' + ( oneRule ? 'it' : 'them' ) + ' there.';
     }
 
-    /** Show the last answer. afterRun: the notice and the buttons belong to the Sync or Undo that just ran. */
-    function cuShowRemovals( afterRun ) {
+    /**
+     * Show the last answer. afterRun: the notice belongs to the Sync, Push or Undo that just ran;
+     * again: that notice asks for another Sync.
+     */
+    function cuShowRemovals( afterRun, again ) {
         const o = step4Facts, endings = cuEndings();
         if ( ! o ) { return; }
         renderSyncGuidance( o, endings );
         renderRemovalList( 'cu-removals-kept', cuRemovals && cuRemovals.kept, cuKeptCopy );
         renderRemovalList( 'cu-removals-changed', cuRemovals && cuRemovals.changed, cuChangedCopy );
+        // The text says "Sync does that", so Sync is on. A scan without rules of its own has it for these
+        // files alone: there it goes with the last of them. Push stays as it is.
+        const sync = document.getElementById( 'cu-btn-sync' );
+        if ( sync && ( endings || ( cuRemovals && ! again && ( o.noRules || o.noInternalRules ) ) ) ) {
+            sync.disabled = ! endings;
+            sync.classList.toggle( 'cu-btn-dormant', ! endings );
+        }
         if ( afterRun || ! endings || ! ( o.noRules || o.noInternalRules || o.syncOnly || o.nothingNew ) ) { return; }
         const el = document.getElementById( 'cu-push-result' );
         if ( el ) { el.innerHTML = step4Notice( o, endings ); }
-        if ( ! o.syncOnly ) {   // no rule of its own: Sync is offered for the files alone, Push stays off
-            const sync = document.getElementById( 'cu-btn-sync' );
-            if ( sync ) { sync.disabled = false; sync.classList.remove( 'cu-btn-dormant' ); }
-        }
     }
 
     /** Ask the server what holds now. No answer, or an error, offers nothing and names nothing. */
-    function cuAskRemovals( afterRun ) {
+    function cuAskRemovals( afterRun, again ) {
         const seq = ++cuRemovalsSeq;
         if ( ! step4Facts || step4Facts.externalOnly || ! step4Facts.canPush ) { return; }
-        post( 'drspeed_aias_removals_state', { job_id: step4Facts.jobId } ).then( function ( res ) {
+        post( 'drspeed_aias_removals_state', { job_id: step4Facts.jobId } ).catch( function () { return null; } ).then( function ( res ) {
             if ( seq !== cuRemovalsSeq ) { return; }
             cuRemovals = res && res.success && res.data && typeof res.data === 'object' ? res.data : null;
-            cuShowRemovals( afterRun );
-        } ).catch( function () { /* nothing is offered; the next render asks again */ } );
+            cuShowRemovals( afterRun, again );
+        } );
     }
 
     function renderResultSidebar( o ) {
@@ -5254,13 +5263,18 @@
     // has active rules to overwrite; an empty CU pushes immediately (no dialog).
     function cuDoPush( btn, confirmed ) {
         const release = lockSyncPush( btn, 'Pushing to Code Unloader… This can take a while for large rule sets.' );
+        const epoch   = step4RenderEpoch;
+        let afterRun  = true, confirming = false;
+        cuRemovalsSeq++;             // an answer still under way describes the state before this Push
         post('drspeed_aias_push_to_cu', { job_id: scanJobId, confirmed: confirmed ? 1 : 0, client: 2 }).finally( release ).then(res => {
             const el = document.getElementById('cu-push-result');
             if (res.success && res.data && res.data.needs_confirm) {
                 if (window.confirm('This will save and overwrite your existing Code Unloader rules. Continue?')) {
+                    confirming = true;   // the second request asks when it is done
                     cuDoPush( btn, true );
                 } else {
                     btn.disabled = false;
+                    afterRun     = false;   // nothing ran
                 }
                 return;
             }
@@ -5284,7 +5298,9 @@
             const el = document.getElementById('cu-push-result');
             el.innerHTML = cuNoReplyNotice('push', err);
             btn.disabled = false;
-        });
+        }).then( function () {
+            if ( ! confirming && epoch === step4RenderEpoch ) { cuAskRemovals( afterRun ); }
+        } );
     }
 
     document.getElementById('cu-btn-sync').addEventListener('click', function () { cuRunSync( this ); });
@@ -5427,7 +5443,7 @@
         if ( closed ) { setUndoLastPushSyncState( { available: false } ); }
         else if ( last ) { activateUndoFromResponse( last ); }
         cuNotifyRulesChanged();
-        if ( epoch === step4RenderEpoch ) { cuAskRemovals( true ); }   // a newer render has asked for itself
+        if ( epoch === step4RenderEpoch ) { cuAskRemovals( true, ! btn.disabled ); }   // a newer render has asked for itself
     }
 
     /** What Undo did with the removals the last Sync had ended (text 10); '' when it had ended none. */
@@ -5475,7 +5491,6 @@
                     }
                     setUndoLastPushSyncState(d.undo_state || { available: false });
                     cuNotifyRulesChanged();
-                    cuAskRemovals( true );
                 } else {
                     if (el) {
                         el.innerHTML = `<div class="notice notice-error"><p>Error: ${esc(res.data)}</p></div>`;
@@ -5487,7 +5502,7 @@
                     el.innerHTML = cuNoReplyNotice('undo', err);
                 }
                 setUndoLastPushSyncState(previousState);
-            });
+            }).then( function () { cuAskRemovals( true ); } );   // also after an error: it may have put back a part
         });
     }
 

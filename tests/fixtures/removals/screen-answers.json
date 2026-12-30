@@ -1,0 +1,130 @@
+{
+ "state": {
+  "endings": {
+   "files": 3,
+   "pages": 1
+  },
+  "kept": {
+   "files": 2,
+   "rules": 2,
+   "pages": [
+    {
+     "path": "/shop",
+     "names": [
+      {
+       "name": "on-mobile",
+       "only": "desktop"
+      },
+      {
+       "name": "little",
+       "only": ""
+      }
+     ],
+     "more": 0
+    }
+   ],
+   "more_pages": 0
+  },
+  "changed": {
+   "files": 2,
+   "rules": 2,
+   "pages": [
+    {
+     "path": "/shop",
+     "names": [
+      {
+       "name": "mine-too",
+       "only": ""
+      },
+      {
+       "name": "labelled",
+       "only": ""
+      }
+     ],
+     "more": 0
+    }
+   ],
+   "more_pages": 0
+  }
+ },
+ "done": {
+  "total": 6,
+  "next_offset": 6,
+  "done": true,
+  "run": {
+   "appended_safe": 0,
+   "appended_aggressive": 1,
+   "already_present": 0,
+   "failed": 0,
+   "first_error": ""
+  },
+  "undo_state": {
+   "available": true,
+   "operation": "sync",
+   "created_at": "2026-12-30T08:00:00+00:00",
+   "counts": {
+    "safe": 0,
+    "aggressive": 1,
+    "already_present": 0
+   }
+  },
+  "endings": 5,
+  "removals": {
+   "only": false,
+   "loads": {
+    "files": 2,
+    "pages": 1,
+    "names": [
+     {
+      "name": "loads-now",
+      "only": ""
+     },
+     {
+      "name": "on-mobile",
+      "only": "mobile"
+     }
+    ],
+    "more": 0
+   },
+   "still_off": {
+    "files": 1,
+    "pages": 1,
+    "names": [
+     {
+      "name": "mine-too",
+      "only": ""
+     }
+    ],
+    "more": 0
+   },
+   "groups": [
+    "AA Scanner — Safe",
+    "AA Scanner — Aggressive"
+   ],
+   "left_changed": 1,
+   "left_newer": 0,
+   "failed": {
+    "files": 1,
+    "pages": 1,
+    "names": [
+     {
+      "name": "stuck",
+      "only": ""
+     }
+    ],
+    "more": 0
+   }
+  }
+ },
+ "undo": {
+  "deleted_rule_count": 2,
+  "skipped_rule_count": 0,
+  "disabled_group_count": 0,
+  "restored_rule_count": 3,
+  "restored_off_count": 0,
+  "restore_failed_count": 0,
+  "undo_state": {
+   "available": false
+  }
+ }
+}

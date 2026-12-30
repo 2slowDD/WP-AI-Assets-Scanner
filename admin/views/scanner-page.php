@@ -378,7 +378,7 @@
                 <div class="cu-guidance-card cu-guidance-card--next">
                     <h3>What&rsquo;s next?</h3>
                     <strong id="cu-next-step-title">Review the scan result</strong>
-                    <p id="cu-next-step-copy">Choose an available action after reviewing the URL rows.</p>
+                    <p id="cu-next-step-copy" aria-live="polite">Choose an available action after reviewing the URL rows.</p>
                     <?php // Files that older rules still unload and that Sync leaves alone; scanner.js fills and shows them. ?>
                     <div id="cu-removals-kept" class="cu-removals-note" hidden></div>
                     <div id="cu-removals-changed" class="cu-removals-note" hidden></div>
