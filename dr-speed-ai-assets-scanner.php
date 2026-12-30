@@ -3,7 +3,7 @@
  * Plugin Name:       Dr. Speed: AI Assets Scanner – Debloat & Dequeue Unused CSS/JS
  * Plugin URI:        https://github.com/2slowDD/WP-AI-Assets-Scanner
  * Description:       Scans your pages with our SaaS worker and builds per-page rules to unload unused CSS and JavaScript.
- * Version:           1.9.15
+ * Version:           1.9.16
  * Requires at least: 6.2
  * Requires PHP:      8.0
  * Author:            Dalibor Druzinec / WPservice
@@ -28,7 +28,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'DRSPEED_AIAS_VERSION', '1.9.15' );
+define( 'DRSPEED_AIAS_VERSION', '1.9.16' );
 define( 'DRSPEED_AIAS_ASSET_VERSION', '1.9.16' );
 define( 'DRSPEED_AIAS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'DRSPEED_AIAS_URL', plugin_dir_url( __FILE__ ) );
