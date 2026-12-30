@@ -292,7 +292,7 @@
                 <section class="cu-panel cu-recommendations-card" aria-labelledby="cu-recommendations-title">
                     <div class="cu-recommendations-copy">
                         <h2 id="cu-recommendations-title">Recommendations</h2>
-                        <p id="cu-recommendations-copy">Sync is the safest way to add these rules while keeping your existing Code Unloader setup.</p>
+                        <p id="cu-recommendations-copy">Sync is the safest way to apply this scan. It adds the new rules, keeps the rules you changed yourself, and lets a file load again on a page where this scan finds that it should no longer be unloaded.</p>
                         <small id="cu-recommendations-footnote">You can undo the last Push/Sync after applying changes.</small>
                     </div>
                     <div class="cu-step4-action-row" id="cu-step4-action-row">
@@ -379,6 +379,9 @@
                     <h3>What&rsquo;s next?</h3>
                     <strong id="cu-next-step-title">Review the scan result</strong>
                     <p id="cu-next-step-copy">Choose an available action after reviewing the URL rows.</p>
+                    <?php // Files that older rules still unload and that Sync leaves alone; scanner.js fills and shows them. ?>
+                    <div id="cu-removals-kept" class="cu-removals-note" hidden></div>
+                    <div id="cu-removals-changed" class="cu-removals-note" hidden></div>
                 </div>
                 <div class="cu-guidance-card cu-guidance-card--undo">
                     <button type="button" id="cu-btn-undo-last-push-sync" class="button cu-undo-last-push-sync" disabled>Undo last Push/Sync</button>

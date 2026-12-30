@@ -2356,6 +2356,12 @@
 #drspeed-aias-app .cu-guidance-card--status .button { width: 100%; margin-top: 12px; text-align: center; }
 #drspeed-aias-app .cu-guidance-card--next > strong { display: block; color: #26384d; font-size: 11px; }
 #drspeed-aias-app .cu-guidance-card--next > p { margin-top: 5px; }
+#drspeed-aias-app .cu-removals-note { margin-top: 12px; padding-top: 12px; border-top: 1px solid #edf1f4; }
+#drspeed-aias-app .cu-removals-note[hidden] { display: none; }
+#drspeed-aias-app .cu-removals-note ul { margin: 6px 0 0; padding: 0; list-style: none; color: var(--cu-muted); }
+/* File names and paths have no spaces to break at: let them break anywhere, so the card never scrolls sideways. */
+#drspeed-aias-app .cu-removals-note li { margin: 4px 0 0; overflow-wrap: anywhere; }
+#drspeed-aias-app #cu-push-result .notice p { overflow-wrap: anywhere; }
 #drspeed-aias-app .cu-guidance-card--undo { background: #fbfcfd; }
 #drspeed-aias-app .cu-guidance-card--undo .button { width: 100%; }
 #drspeed-aias-app .cu-guidance-card--undo p { margin: 8px 0 0; color: #657386; font-size: 9px; line-height: 1.45; }

@@ -34,7 +34,7 @@ Code Unloader:
 
 AI Assets Scanner generates the rules; Code Unloader applies them. Install Code Unloader on the scanned site for one-click Push/Sync or manual JSON import.
 
-Use Sync to add recommendations while keeping your existing rules. Push replaces the active setup after taking a snapshot. You can undo the last Push/Sync.
+Use Sync to add recommendations while keeping your existing rules. If a new scan finds that a file an earlier scan unloaded should load again on a page, Sync does that too. Push replaces the active setup after taking a snapshot. You can undo the last Push/Sync.
 
 = What the scanner does =
 
@@ -158,6 +158,9 @@ Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/pri
 5. Settings - Validate your key before scanning (get a free API key)
 
 == Changelog ==
+
+= 1.9.16 =
+* Fix: Sync now lets a stylesheet or script load again on a page where a new scan finds that it should no longer be unloaded. Before, the older rule stayed in place. Undo puts it back. Rules you changed in Code Unloader are not touched.
 
 = 1.9.15 =
 * Added: Install and activate Code Unloader from the scanner screen in one click, with WordPress's own plugin installer (you need permission to install plugins). On WordPress 6.2–6.4 the last step is a link to the Plugins screen.

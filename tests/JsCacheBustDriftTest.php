@@ -154,6 +154,8 @@ final class JsCacheBustDriftTest extends TestCase {
 		'1.9.14' => 'a0d3ec803789626b694fa03e71f3d01df7822aa84a2df64ccaa870424baf62db',
 		// 1.9.15 — one-click Code Unloader install; calmer Scan readiness panel (unreleased; re-pin in place).
 		'1.9.15' => '5ad8e4695c2714108fe762ab1abe74210937c5acce0653868413e42a65f28d91',
+		// 1.9.16 — Sync ends older removals a new scan speaks against; files older rules still unload are named (unreleased; re-pin in place).
+		'1.9.16' => 'b7bb3a138217f04b7cb8e2c83ee8e91e36f860997ef9d6bd96e1aaf3171f0fd7',
 	);
 
 	/**
@@ -234,6 +236,8 @@ final class JsCacheBustDriftTest extends TestCase {
 		'1.0.11.23' => '86b917748f6daa8b21b8813dd7f1375857f7e153e9ee1c971b1e3407003d0208',
 		// 1.0.11.24 — one-click Code Unloader install; calmer Scan readiness panel (unreleased; re-pin in place).
 		'1.0.11.24' => '77f9b51702d73f0bea1a48748a400319a284385da02b20e2dba2ba978df06be8',
+		// 1.0.11.25 — live removals request; Step 4, Sync and Undo texts for files that load again (unreleased; re-pin in place).
+		'1.0.11.25' => '68605b0007142ae7be55d5c1ccda81b3f9f2082f60743d8aa1b79a62cbc33f4a',
 	);
 
 	private function root(): string {
