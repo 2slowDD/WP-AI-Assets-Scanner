@@ -9,6 +9,7 @@ All notable changes to AI Assets Scanner are documented here.
 ### Fixed
 - Sync lets a stylesheet or script load again on a page where a new scan finds that it should no longer be unloaded. Before, the older rule stayed in place and the file stayed unloaded. Rules you changed in Code Unloader are not touched, and the results screen lists files that older rules still unload although the new scan keeps them.
 - Undo puts back the removals the last Sync ended.
+- Scan animation: the points on the radar light up while the green sweep is over them, not after it has passed.
 
 ---
 

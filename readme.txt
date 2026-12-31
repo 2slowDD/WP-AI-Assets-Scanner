@@ -161,6 +161,7 @@ Privacy policy:[https://wpservice.pro/privacy-policy/](https://wpservice.pro/pri
 
 = 1.9.16 =
 * Fix: Sync now lets a stylesheet or script load again on a page where a new scan finds that it should no longer be unloaded. Before, the older rule stayed in place. Undo puts it back. Rules you changed in Code Unloader are not touched.
+* Fix: In the scan animation, the points on the radar now light up while the green sweep is over them, not after it has passed.
 
 = 1.9.15 =
 * Added: Install and activate Code Unloader from the scanner screen in one click, with WordPress's own plugin installer (you need permission to install plugins). On WordPress 6.2–6.4 the last step is a link to the Plugins screen.

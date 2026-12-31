@@ -156,6 +156,7 @@ final class JsCacheBustDriftTest extends TestCase {
 		'1.9.15' => '5ad8e4695c2714108fe762ab1abe74210937c5acce0653868413e42a65f28d91',
 		// 1.9.16 — Sync ends older removals a new scan speaks against; files older rules still unload are named (unreleased; re-pin in place).
 		'1.9.16' => 'e9488485b2d820212e276f653b6cdc67a8d03aac1cf0727175dd1236e3c8fa37',
+		'1.9.16.1' => '23382ba6dcbde9d29ec0f8520de3fe839a9e86effc1865a0d164bc3885a82e94',
 	);
 
 	/**

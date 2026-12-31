@@ -150,6 +150,43 @@ class ScannerPageMarkupTest extends TestCase {
 		$this->assertStringContainsString( 'id="cu-pages-tbody"', $markup );
 	}
 
+	/**
+	 * A radar point lights up while the green triangle lies over it, not after it has passed.
+	 * The angles come from the drawing itself, so a moved point or a wider triangle turns this red.
+	 */
+	public function test_radar_points_light_up_while_the_sweep_covers_them(): void {
+		$markup = (string) file_get_contents( dirname( __DIR__ ) . '/admin/views/scanner-page.php' );
+		$css    = (string) file_get_contents( dirname( __DIR__ ) . '/admin/css/dr-speed-ai-assets-scanner-admin.css' );
+		$angle  = static fn( float $x, float $y ): float => fmod( rad2deg( atan2( $x - 200, 200 - $y ) ) + 360, 360 ); // Clockwise from the top, where the sweep starts.
+
+		$this->assertSame( 1, preg_match( '/<g class="cu-radar-sweep">\s*<path d="M200 200 L200 16 A184 184 0 0 1 (\d+) (\d+) Z"/', $markup, $edge ) );
+		$wide = $angle( (float) $edge[1], (float) $edge[2] );
+		$this->assertSame( 1, preg_match( '/\.cu-radar-sweep \{[^}]*animation: cu-rotate ([\d.]+)s linear infinite;/', $css, $turn ) );
+		$this->assertSame( 1, preg_match( '/\.cu-radar-blip \{[^}]*animation: cu-radar-flare ([\d.]+)s /', $css, $flare ) );
+		$this->assertSame( $turn[1], $flare[1], 'The points and the sweep must take the same time for one turn.' );
+		$round = (float) $turn[1];
+
+		// The highlight: full from here to here, in percent of a turn, counted from the moment the triangle reaches the point.
+		$this->assertSame( 1, preg_match( '/@keyframes cu-radar-flare \{(.*?)\n\}/s', $css, $frames ) );
+		preg_match_all( '/([\d.]+)% \{ opacity: 1;/', $frames[1], $full );
+		$this->assertGreaterThanOrEqual( 2, count( $full[1] ) );
+		$this->assertLessThan( $wide / 360 * 100 / 2, (float) min( $full[1] ), 'Full before the middle of the triangle.' );
+		$left = $wide / 360 * 100; // The triangle leaves the point here.
+		$this->assertGreaterThan( $left * .8, (float) max( $full[1] ), 'Full for as long as the triangle is on the point.' );
+		$this->assertLessThanOrEqual( $left, (float) max( $full[1] ), 'Not full once the triangle has left.' );
+		$this->assertSame( 1, preg_match( '/0%, ([\d.]+)%, 100% \{ opacity: \.17;/', $frames[1], $dim ) );
+		$this->assertLessThan( $left + 5, (float) $dim[1], 'Dim again right after the triangle has left.' );
+
+		$this->assertGreaterThanOrEqual( 7, preg_match_all( '/cu-radar-blip--(\d+)" cx="(\d+)" cy="(\d+)"/', $markup, $points, PREG_SET_ORDER ) );
+		foreach ( $points as list( , $n, $x, $y ) ) {
+			$this->assertSame( 1, preg_match( '/\.cu-radar-blip--' . $n . ' \{ animation-delay: (-?[\d.]+)s; \}/', $css, $delay ), "Point $n has a start of its own." );
+			$this->assertLessThanOrEqual( 0.0, (float) $delay[1], "Point $n is in step from the first turn on." );
+			$reached = ( $angle( (float) $x, (float) $y ) - $wide ) / 360 * $round;
+			$off     = fmod( (float) $delay[1] - $reached + 10.5 * $round, $round ) - $round / 2;
+			$this->assertEqualsWithDelta( 0.0, $off, 0.02, "Point $n lights up when the triangle reaches it." );
+		}
+	}
+
 	public function test_settings_and_history_use_the_shared_operational_admin_shell(): void {
 		$settings = file_get_contents( dirname( __DIR__ ) . '/admin/views/settings-page.php' );
 		$history  = file_get_contents( dirname( __DIR__ ) . '/admin/views/history-page.php' );

@@ -1876,18 +1876,21 @@
     transform-origin: center;
     animation: cu-radar-flare 3s ease-out infinite;
 }
-#drspeed-aias-app .cu-radar-blip--1 { animation-delay: .16s; }
-#drspeed-aias-app .cu-radar-blip--2 { animation-delay: .63s; }
-#drspeed-aias-app .cu-radar-blip--3 { animation-delay: 1.09s; }
-#drspeed-aias-app .cu-radar-blip--4 { animation-delay: 1.53s; }
-#drspeed-aias-app .cu-radar-blip--5 { animation-delay: 1.97s; }
-#drspeed-aias-app .cu-radar-blip--6 { animation-delay: 2.5s; }
-#drspeed-aias-app .cu-radar-blip--7 { animation-delay: .45s; }
+/* Each start is the moment the front edge of the green triangle reaches the point: its angle from the top
+   (clockwise, 360deg = 3s), less the triangle's 45deg, less one turn so that the first turn is in step too. */
+#drspeed-aias-app .cu-radar-blip--1 { animation-delay: -.65s; }
+#drspeed-aias-app .cu-radar-blip--2 { animation-delay: -2.97s; }
+#drspeed-aias-app .cu-radar-blip--3 { animation-delay: -2.47s; }
+#drspeed-aias-app .cu-radar-blip--4 { animation-delay: -2.07s; }
+#drspeed-aias-app .cu-radar-blip--5 { animation-delay: -1.48s; }
+#drspeed-aias-app .cu-radar-blip--6 { animation-delay: -1.08s; }
+#drspeed-aias-app .cu-radar-blip--7 { animation-delay: -.17s; }
 #drspeed-aias-app .cu-radar-core { fill: #8dffb7; }
 @keyframes cu-radar-flare {
-    0%, 76%, 100% { opacity: .17; transform: scale(.72); }
-    5% { opacity: 1; transform: scale(1.65); }
-    14% { opacity: .68; transform: scale(1); }
+    /* The triangle covers a point for the first 12.5% of its turn (45deg): bright while it is there, dim as it leaves. */
+    0%, 16%, 100% { opacity: .17; transform: scale(.72); }
+    3% { opacity: 1; transform: scale(1.65); }
+    11% { opacity: 1; transform: scale(1.4); }
 }
 #drspeed-aias-app .cu-radar-progress-card {
     width: calc(100% - 42px);
